@@ -45,12 +45,17 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { getProfile, type UserProfile } from "@/services/auth";
+import { AdminShell } from "@/components/admin/admin-shell";
+import { Pagination, paginateItems } from "@/components/ui/pagination";
 import * as XLSX from "xlsx";
+
+const PAGE_SIZE = 15;
 
 export default function AdminInterviewAnalyticsPage() {
   const router = useRouter();
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
 
   const [dataSource, setDataSource] = useState<string>("LIVE_DATABASE");
   const [stats, setStats] = useState<any>(null);
@@ -172,6 +177,8 @@ export default function AdminInterviewAnalyticsPage() {
     }
 
     setFilteredCandidates(result);
+    setPage(1);
+    setExpandedCandidateIndex(null);
   }, [searchQuery, selectedDate, selectedTimeSlot, selectedDomain, selectedStatus, candidates]);
 
   // Dynamic filename helper based on selected domain and filter parameters
@@ -826,72 +833,48 @@ export default function AdminInterviewAnalyticsPage() {
   const pendingCandidatesCount = candidates.filter((c) => c.status === "PENDING_BOOKING").length;
   const adminAllottedCount = candidates.filter((c) => c.status === "BOOKED" && (c.isAdminAllotted || c.allottedBy === "ADMIN")).length;
   const studentBookedCount = candidates.filter((c) => c.status === "BOOKED" && !(c.isAdminAllotted || c.allottedBy === "ADMIN")).length;
+  const pagedCandidates = paginateItems(filteredCandidates, page, PAGE_SIZE);
 
   return (
-    <div className="p-6 relative z-10 min-h-[calc(100vh-4rem)] max-w-7xl mx-auto space-y-8">
-      {/* Header */}
-      <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-border/50">
-        <div className="flex items-center gap-3">
-          <Link href="/admin/users">
-            <Button variant="outline" size="icon" className="h-9 w-9">
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-foreground uppercase flex items-center gap-2">
-              <BarChart3 className="h-5 w-5 text-secondary" /> Interview Segregation CMS Panel
-            </h1>
-            <div className="flex items-center gap-2 mt-0.5">
-              <p className="text-xs text-muted-foreground">
-                Real-time read-only segregation engine connected to live database
-              </p>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-500/10 text-green-400 border border-green-500/20">
-                <Database className="h-3 w-3" />
-                {dataSource === "LIVE_DATABASE" ? "LIVE MONGODB" : "DATASET FILE"}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Dedicated Actions Toolbar (Allotments & Exports) */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Bulk Auto-Allotment Trigger */}
-          <Button
-            onClick={openAutoAllotModal}
-            size="sm"
-            className="gap-1.5 text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 shadow-md"
-          >
-            <Sparkles className="h-3.5 w-3.5" /> Auto-Allot Empty Slots ({pendingCandidatesCount})
-          </Button>
-
-          {/* Revert Auto-Allotments Created After 1:00 PM Today */}
+    <AdminShell
+      title="Interview Analytics"
+      subtitle={`${dataSource === "LIVE_DATABASE" ? "Live MongoDB" : "Dataset"} · ${filteredCandidates.length} candidates shown`}
+      actions={
+        <Button
+          onClick={openAutoAllotModal}
+          size="sm"
+          className="gap-1.5 text-xs font-bold"
+        >
+          <Sparkles className="h-3.5 w-3.5" /> Auto-Allot ({pendingCandidatesCount})
+        </Button>
+      }
+    >
+      <div className="space-y-6">
+        {/* Secondary tools — collapsed into a cleaner toolbar */}
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/50 bg-card/30 p-3">
           <Button
             onClick={handleRevertRecentAutoAllotments}
             variant="outline"
             size="sm"
-            className="gap-1.5 text-xs font-bold border-destructive/50 text-destructive bg-destructive/10 hover:bg-destructive/20 shadow-sm"
-            title="Reverts all candidate bookings created after 1:00 PM today back to pending status"
+            className="gap-1.5 text-xs font-bold border-destructive/50 text-destructive"
+            title="Reverts bookings created after 1:00 PM today"
           >
-            <RotateCcw className="h-3.5 w-3.5" /> Revert Auto-Allotments (Post 1 PM)
+            <RotateCcw className="h-3.5 w-3.5" /> Revert post-1PM
           </Button>
-
-          {/* Tag Bookings Created After 1:00 PM Today as Admin Allotted */}
           <Button
             onClick={handleMarkRecentAsAdminAllotted}
             variant="outline"
             size="sm"
-            className="gap-1.5 text-xs font-bold border-purple-500/40 text-purple-300 bg-purple-500/10 hover:bg-purple-500/20 shadow-sm"
-            title="Tags all candidate bookings created after 1:00 PM today as Admin Allotted"
+            className="gap-1.5 text-xs font-bold"
+            title="Tags bookings created after 1:00 PM today as Admin Allotted"
           >
-            <UserCheck className="h-3.5 w-3.5" /> Tag Post 1 PM as Admin
+            <UserCheck className="h-3.5 w-3.5" /> Tag post-1PM admin
           </Button>
-
-          {/* Day-Wise Multi-Domain Excel Export Trigger */}
           <Button
             onClick={() => exportDayWiseDomainExcel()}
             variant="outline"
             size="sm"
-            className="gap-1.5 text-xs font-bold border-emerald-500/40 text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20 shadow-sm"
+            className="gap-1.5 text-xs font-bold"
           >
             <Layers className="h-3.5 w-3.5" /> Day-Wise Domain Excel
           </Button>
@@ -935,12 +918,11 @@ export default function AdminInterviewAnalyticsPage() {
           <Button
             onClick={exportAdminAllottedPDF}
             size="sm"
-            className="gap-1 text-xs font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 hover:bg-purple-500/30 shadow-md"
+            className="gap-1 text-xs font-bold"
           >
-            <Printer className="h-3.5 w-3.5" /> PDF (Admin Allotted) ({adminAllottedCount})
+            <Printer className="h-3.5 w-3.5" /> PDF Admin ({adminAllottedCount})
           </Button>
         </div>
-      </header>
 
       {/* Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1156,18 +1138,19 @@ export default function AdminInterviewAnalyticsPage() {
                   </td>
                 </tr>
               ) : (
-                filteredCandidates.map((c, i) => {
+                pagedCandidates.map((c, i) => {
+                  const absoluteIndex = (page - 1) * PAGE_SIZE + i;
                   const isBooked = c.status === "BOOKED";
                   const isPending = c.status === "PENDING_BOOKING";
                   const isAdminAllotted = !!(c.isAdminAllotted || c.allottedBy === "ADMIN");
                   const isStudentBooked = isBooked && !isAdminAllotted;
                   const isAdminAllottedBooked = isBooked && isAdminAllotted;
 
-                  const isExpanded = expandedCandidateIndex === i;
+                  const isExpanded = expandedCandidateIndex === absoluteIndex;
                   const hasEvaluationData = c.whyPart || c.whyWork || c.skills || c.projects || c.expectations;
 
                   return (
-                    <React.Fragment key={i}>
+                    <React.Fragment key={c.email || absoluteIndex}>
                       <tr className={`transition-colors ${
                         isAdminAllottedBooked
                           ? "bg-purple-950/30 border-l-4 border-l-purple-500 hover:bg-purple-900/40"
@@ -1188,7 +1171,7 @@ export default function AdminInterviewAnalyticsPage() {
                             {hasEvaluationData && (
                               <button
                                 type="button"
-                                onClick={() => setExpandedCandidateIndex(isExpanded ? null : i)}
+                                onClick={() => setExpandedCandidateIndex(isExpanded ? null : absoluteIndex)}
                                 className="text-[10px] text-primary hover:underline font-bold flex items-center gap-0.5 bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded"
                               >
                                 <FileText className="h-3 w-3" />
@@ -1368,6 +1351,12 @@ export default function AdminInterviewAnalyticsPage() {
             </tbody>
           </table>
         </div>
+        <Pagination
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={filteredCandidates.length}
+          onPageChange={setPage}
+        />
       </Card>
 
       {/* MANUAL SLOT ALLOTMENT MODAL */}
@@ -1592,6 +1581,7 @@ export default function AdminInterviewAnalyticsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+      </div>
+    </AdminShell>
   );
 }

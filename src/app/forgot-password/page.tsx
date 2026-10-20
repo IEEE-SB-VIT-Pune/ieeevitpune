@@ -1,19 +1,20 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { Mail, Lock, Eye, EyeOff, Loader2, AlertCircle, CheckCircle2, ArrowLeft, KeyRound } from "lucide-react";
+import { Eye, EyeOff, Loader2, AlertCircle, CheckCircle2, ArrowLeft, KeyRound } from "lucide-react";
 
 import ieeeLogo from "@/assets/images/footer/IEEE_logo2.png";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { PASSWORD_HINT, passwordSchema } from "@/lib/password";
 
 const requestOtpSchema = z.object({
   email: z.string().min(1, "Email is required").email("Invalid email address"),
@@ -23,8 +24,8 @@ const resetPasswordSchema = z
   .object({
     email: z.string().min(1, "Email is required").email("Invalid email address"),
     otp: z.string().length(6, "OTP code must be 6 digits"),
-    newPassword: z.string().min(8, "Password must be at least 8 characters"),
-    confirmPassword: z.string().min(8, "Confirm Password must be at least 8 characters"),
+    newPassword: passwordSchema,
+    confirmPassword: z.string().min(1, "Confirm password is required"),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
     message: "Passwords do not match",
@@ -34,15 +35,20 @@ const resetPasswordSchema = z
 type RequestOtpValues = z.infer<typeof requestOtpSchema>;
 type ResetPasswordValues = z.infer<typeof resetPasswordSchema>;
 
+/** Keep in sync with OTP_RESEND_COOLDOWN_MS in src/lib/otp.ts */
+const RESEND_COOLDOWN_SEC = 60;
+
 export default function ForgotPasswordPage() {
   const router = useRouter();
   const [step, setStep] = useState<1 | 2>(1);
   const [emailSubmitted, setEmailSubmitted] = useState("");
   const [loading, setLoading] = useState(false);
+  const [resendLoading, setResendLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [apiSuccess, setApiSuccess] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [isResetComplete, setIsResetComplete] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
 
   const step1Form = useForm<RequestOtpValues>({
     resolver: zodResolver(requestOtpSchema),
@@ -59,31 +65,59 @@ export default function ForgotPasswordPage() {
     },
   });
 
-  const onRequestOtp = async (values: RequestOtpValues) => {
-    setLoading(true);
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => setResendCooldown((s) => s - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const startResendCooldown = () => setResendCooldown(RESEND_COOLDOWN_SEC);
+
+  const requestOtp = async (email: string, { advanceStep }: { advanceStep: boolean }) => {
     setApiError(null);
     setApiSuccess(null);
     try {
       const res = await fetch("/api/auth/forgot-password", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
+        body: JSON.stringify({ email }),
       });
       const data = await res.json();
 
-      if (data.success) {
-        setEmailSubmitted(values.email);
-        step2Form.setValue("email", values.email);
-        setApiSuccess(data.message || "OTP code sent to your email.");
-        setStep(2);
-      } else {
-        setApiError(data.message || "Failed to process request. Please try again.");
+      if (res.status === 429) {
+        setApiError(data.message || "Please wait before requesting another verification code.");
+        startResendCooldown();
+        return false;
       }
-    } catch (err) {
+
+      if (data.success) {
+        setEmailSubmitted(email);
+        step2Form.setValue("email", email);
+        setApiSuccess(data.message || "If an account exists, a verification code was sent.");
+        startResendCooldown();
+        if (advanceStep) setStep(2);
+        return true;
+      }
+
+      setApiError(data.message || "Failed to process request. Please try again.");
+      return false;
+    } catch {
       setApiError("A network error occurred. Please check your connection.");
-    } finally {
-      setLoading(false);
+      return false;
     }
+  };
+
+  const onRequestOtp = async (values: RequestOtpValues) => {
+    setLoading(true);
+    await requestOtp(values.email, { advanceStep: true });
+    setLoading(false);
+  };
+
+  const onResendOtp = async () => {
+    if (resendCooldown > 0 || !emailSubmitted) return;
+    setResendLoading(true);
+    await requestOtp(emailSubmitted, { advanceStep: false });
+    setResendLoading(false);
   };
 
   const onResetPassword = async (values: ResetPasswordValues) => {
@@ -101,10 +135,12 @@ export default function ForgotPasswordPage() {
       if (data.success) {
         setApiSuccess(data.message || "Password has been updated successfully.");
         setIsResetComplete(true);
+      } else if (res.status === 429) {
+        setApiError(data.message || "Too many invalid attempts. Please request a new OTP code.");
       } else {
         setApiError(data.message || "Failed to reset password. Please check your OTP and try again.");
       }
-    } catch (err) {
+    } catch {
       setApiError("A network error occurred. Please check your connection.");
     } finally {
       setLoading(false);
@@ -113,7 +149,6 @@ export default function ForgotPasswordPage() {
 
   return (
     <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Decorative Blur Orbs */}
       <div className="absolute inset-0 -z-10 overflow-hidden">
         <div className="absolute top-1/4 left-1/4 h-80 w-80 rounded-full bg-primary/10 blur-[100px]" />
         <div className="absolute bottom-1/4 right-1/4 h-80 w-80 rounded-full bg-secondary/10 blur-[100px]" />
@@ -124,7 +159,7 @@ export default function ForgotPasswordPage() {
           <div className="h-16 w-16 rounded-xl bg-card/80 border border-primary/20 p-2 flex items-center justify-center shadow-lg">
             <Image
               src={ieeeLogo}
-              alt="IEEE Logo"
+              alt="IEEE logo"
               width={64}
               height={64}
               className="object-contain h-full w-full"
@@ -133,20 +168,23 @@ export default function ForgotPasswordPage() {
           <div className="space-y-1">
             <CardTitle className="text-2xl font-bold tracking-tight text-foreground flex items-center justify-center gap-2">
               <KeyRound className="h-5 w-5 text-primary" />
-              {isResetComplete ? "Password Reset Complete" : step === 1 ? "Forgot Password" : "Enter Verification OTP"}
+              {isResetComplete
+                ? "Password Reset Complete"
+                : step === 1
+                  ? "Forgot Password"
+                  : "Enter Verification OTP"}
             </CardTitle>
             <CardDescription className="text-sm text-muted-foreground">
               {isResetComplete
                 ? "Your account password has been updated."
                 : step === 1
-                ? "Enter your account email to receive a 6-digit verification code"
-                : `Enter the 6-digit OTP code sent to ${emailSubmitted}`}
+                  ? "Enter your account email to receive a 6-digit verification code"
+                  : `Enter the 6-digit OTP code sent to ${emailSubmitted}`}
             </CardDescription>
           </div>
         </CardHeader>
 
         <CardContent>
-          {/* Notifications */}
           {apiError && (
             <div className="flex items-start gap-2.5 p-3 rounded-lg border border-destructive/20 bg-destructive/10 text-sm text-destructive-foreground mb-4">
               <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -177,21 +215,18 @@ export default function ForgotPasswordPage() {
               </Button>
             </div>
           ) : step === 1 ? (
-            /* STEP 1 FORM */
             <form onSubmit={step1Form.handleSubmit(onRequestOtp)} className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="email">Email Address</Label>
-                <div className="relative">
-                  <Input
-                    id="email"
-                    type="email"
-                    placeholder="name@vit.edu"
-                    className="pl-9"
-                    error={!!step1Form.formState.errors.email}
-                    disabled={loading}
-                    {...step1Form.register("email")}
-                  />
-                </div>
+                <Input
+                  id="email"
+                  type="email"
+                  placeholder="name@vit.edu"
+                  autoComplete="email"
+                  error={!!step1Form.formState.errors.email}
+                  disabled={loading}
+                  {...step1Form.register("email")}
+                />
                 {step1Form.formState.errors.email && (
                   <p className="text-xs font-semibold text-destructive">
                     {step1Form.formState.errors.email.message}
@@ -209,25 +244,38 @@ export default function ForgotPasswordPage() {
               </Button>
             </form>
           ) : (
-            /* STEP 2 FORM */
             <form onSubmit={step2Form.handleSubmit(onResetPassword)} className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="email">Account Email</Label>
                 <Input
                   id="email"
                   type="email"
-                  className="pl-9 bg-muted/30"
+                  className="bg-muted/30"
                   readOnly
                   {...step2Form.register("email")}
                 />
               </div>
 
-              {/* OTP Field */}
               <div className="space-y-1.5">
-                <Label htmlFor="otp">6-Digit Verification OTP</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="otp">6-Digit Verification OTP</Label>
+                  <button
+                    type="button"
+                    onClick={onResendOtp}
+                    disabled={resendLoading || resendCooldown > 0 || loading}
+                    className="text-xs font-semibold text-primary hover:underline disabled:text-muted-foreground disabled:no-underline disabled:cursor-not-allowed"
+                  >
+                    {resendLoading
+                      ? "Sending…"
+                      : resendCooldown > 0
+                        ? `Resend in ${resendCooldown}s`
+                        : "Resend code"}
+                  </button>
+                </div>
                 <Input
                   id="otp"
                   type="text"
+                  inputMode="numeric"
                   maxLength={6}
                   placeholder="123456"
                   className="tracking-widest text-center font-mono text-lg font-bold"
@@ -242,7 +290,6 @@ export default function ForgotPasswordPage() {
                 )}
               </div>
 
-              {/* New Password */}
               <div className="space-y-1.5">
                 <Label htmlFor="newPassword">New Password</Label>
                 <div className="relative">
@@ -250,7 +297,8 @@ export default function ForgotPasswordPage() {
                     id="newPassword"
                     type={showPassword ? "text" : "password"}
                     placeholder="••••••••"
-                    className="pl-9 pr-10"
+                    autoComplete="new-password"
+                    className="pr-10"
                     error={!!step2Form.formState.errors.newPassword}
                     disabled={loading}
                     {...step2Form.register("newPassword")}
@@ -258,12 +306,14 @@ export default function ForgotPasswordPage() {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-3 h-4 w-4 text-muted-foreground hover:text-foreground focus-visible:outline-none"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus-visible:outline-none"
                     disabled={loading}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
+                <p className="text-[10px] text-muted-foreground">{PASSWORD_HINT}</p>
                 {step2Form.formState.errors.newPassword && (
                   <p className="text-xs font-semibold text-destructive">
                     {step2Form.formState.errors.newPassword.message}
@@ -271,14 +321,13 @@ export default function ForgotPasswordPage() {
                 )}
               </div>
 
-              {/* Confirm Password */}
               <div className="space-y-1.5">
                 <Label htmlFor="confirmPassword">Confirm New Password</Label>
                 <Input
                   id="confirmPassword"
                   type={showPassword ? "text" : "password"}
                   placeholder="••••••••"
-                  className="pl-9"
+                  autoComplete="new-password"
                   error={!!step2Form.formState.errors.confirmPassword}
                   disabled={loading}
                   {...step2Form.register("confirmPassword")}
@@ -295,7 +344,11 @@ export default function ForgotPasswordPage() {
                   type="button"
                   variant="outline"
                   className="w-1/3"
-                  onClick={() => setStep(1)}
+                  onClick={() => {
+                    setStep(1);
+                    setApiError(null);
+                    setApiSuccess(null);
+                  }}
                   disabled={loading}
                 >
                   Back

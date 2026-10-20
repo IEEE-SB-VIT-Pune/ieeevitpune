@@ -11,7 +11,6 @@ import {
   BookOpen,
   Settings,
   ShieldAlert,
-  ArrowRight,
   RefreshCw,
   Trash2,
   CalendarPlus,
@@ -34,7 +33,11 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Pagination, paginateItems } from "@/components/ui/pagination";
+import { AdminShell } from "@/components/admin/admin-shell";
 import { getProfile, logoutUser, type UserProfile } from "@/services/auth";
+
+const PAGE_SIZE = 10;
 
 interface ApplicantDetails {
   _id: string;
@@ -55,6 +58,10 @@ export default function DashboardPage() {
 
   // Dynamic tab switcher state
   const [activeTab, setActiveTab] = useState<"overview" | "slots" | "controls" | "events">("overview");
+  const [applicantsPage, setApplicantsPage] = useState(1);
+  const [slotsPage, setSlotsPage] = useState(1);
+  const [eventsPage, setEventsPage] = useState(1);
+  const loadedTabs = React.useRef<Set<string>>(new Set());
 
   // Recruitment Overview Stats
   const [applicants, setApplicants] = useState<ApplicantDetails[]>([]);
@@ -190,7 +197,7 @@ export default function DashboardPage() {
   const [eventSuccess, setEventSuccess] = useState<string | null>(null);
   const [eventError, setEventError] = useState<string | null>(null);
 
-  // Load Admin User Details
+  // Load Admin User Details (fast path — tab data loads lazily)
   const loadUserData = async () => {
     try {
       const response = await getProfile();
@@ -199,9 +206,6 @@ export default function DashboardPage() {
           router.replace("/profile");
         } else {
           setUser(response.user);
-          await loadRecruitmentData();
-          await loadSystemConfigs();
-          await loadEvents();
         }
       } else {
         router.push("/login");
@@ -212,6 +216,34 @@ export default function DashboardPage() {
       setLoading(false);
     }
   };
+
+  // Lazy-load heavy tab data only when needed
+  useEffect(() => {
+    if (!user || user.role !== "ADMIN") return;
+
+    const loadTab = async () => {
+      if (activeTab === "overview" || activeTab === "slots") {
+        if (!loadedTabs.current.has("recruitment")) {
+          loadedTabs.current.add("recruitment");
+          await loadRecruitmentData();
+        }
+      }
+      if (activeTab === "controls") {
+        if (!loadedTabs.current.has("controls")) {
+          loadedTabs.current.add("controls");
+          await loadSystemConfigs();
+        }
+      }
+      if (activeTab === "events") {
+        if (!loadedTabs.current.has("events")) {
+          loadedTabs.current.add("events");
+          await loadEvents();
+        }
+      }
+    };
+
+    void loadTab();
+  }, [activeTab, user]);
 
   // Load Recruitment Applicants and Slots
   const loadRecruitmentData = async () => {
@@ -580,63 +612,54 @@ export default function DashboardPage() {
 
   if (!user || user.role !== "ADMIN") return null;
 
-  return (
-    <div className="p-6 relative z-10 min-h-[calc(100vh-4rem)]">
-      {/* Top Banner Navigation */}
-      <header className="max-w-6xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between pb-6 border-b border-border/50 mb-6 gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground uppercase flex items-center gap-2">
-            <ShieldAlert className="h-5 w-5 text-primary" /> Club CMS Portal & Admin Console
-          </h1>
-          <p className="text-xs text-muted-foreground">Logged in: {user.name} ({user.email})</p>
-        </div>
+  const pagedApplicants = paginateItems(applicants, applicantsPage, PAGE_SIZE);
+  const pagedSlots = paginateItems(allSlots, slotsPage, PAGE_SIZE);
+  const pagedEvents = paginateItems(allEvents, eventsPage, PAGE_SIZE);
 
-        <div className="flex items-center gap-3 flex-wrap">
+  return (
+    <AdminShell
+      title="Club CMS Portal"
+      subtitle={`Logged in as ${user.name} (${user.email})`}
+      actions={
+        <>
           <Link href="/profile">
             <Button variant="outline" size="sm" className="gap-2 text-xs">
-              <User className="h-3.5 w-3.5" /> Profile Setup
+              <User className="h-3.5 w-3.5" /> Profile
             </Button>
           </Link>
-
-          <Link href="/admin/users">
-            <Button variant="outline" size="sm" className="gap-2 text-xs">
-              <Users className="h-3.5 w-3.5" /> Users List
-            </Button>
-          </Link>
-
           <Button variant="destructive" size="sm" onClick={handleLogout} className="gap-2 text-xs">
             <LogOut className="h-3.5 w-3.5" /> Log out
           </Button>
-        </div>
-      </header>
-
-      {/* Sleek Tabs Navigation bar */}
-      <div className="max-w-6xl mx-auto flex gap-2 border-b border-border/40 pb-3 mb-6 overflow-x-auto">
+        </>
+      }
+    >
+      {/* Tabs */}
+      <div className="flex gap-2 border-b border-border/40 pb-3 mb-6 overflow-x-auto -mx-1 px-1">
         {[
-          { id: "overview", label: "Overview & Applicants", icon: ListFilter },
-          { id: "slots", label: "Interview Slots", icon: CalendarPlus },
-          { id: "controls", label: "Control Center", icon: Settings },
-          { id: "events", label: "Event Manager", icon: BookOpen }
+          { id: "overview", label: "Applicants", icon: ListFilter },
+          { id: "slots", label: "Slots", icon: CalendarPlus },
+          { id: "controls", label: "Controls", icon: Settings },
+          { id: "events", label: "Events", icon: BookOpen },
         ].map((t) => {
           const Icon = t.icon;
           return (
             <button
               key={t.id}
-              onClick={() => setActiveTab(t.id as any)}
-              className={`flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase rounded-lg border transition-all shrink-0 ${activeTab === t.id
-                ? "bg-primary text-black border-primary font-bold shadow-md shadow-primary/20"
-                : "bg-card/40 text-muted-foreground border-border hover:text-foreground hover:bg-muted/10"
-                }`}
+              onClick={() => setActiveTab(t.id as typeof activeTab)}
+              className={`flex items-center gap-2 px-3 sm:px-4 py-2 text-xs font-bold uppercase rounded-lg border transition-all shrink-0 ${
+                activeTab === t.id
+                  ? "bg-primary text-primary-foreground border-primary shadow-md shadow-primary/20"
+                  : "bg-card/40 text-muted-foreground border-border hover:text-foreground hover:bg-muted/10"
+              }`}
             >
               <Icon className="h-4 w-4" />
-              {t.label}
+              <span className="whitespace-nowrap">{t.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Main Container */}
-      <main className="max-w-6xl mx-auto space-y-6">
+      <main className="space-y-6">
 
         {/* TAB 1: OVERVIEW & APPLICANTS */}
         {activeTab === "overview" && (
@@ -666,49 +689,55 @@ export default function DashboardPage() {
                   </CardTitle>
                   <CardDescription className="text-xs">Candidates who submitted their Execom interview questionnaires.</CardDescription>
                 </div>
-                <Button variant="outline" size="icon" onClick={loadRecruitmentData} disabled={recruitmentLoading} className="h-8 w-8">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => {
+                    loadedTabs.current.delete("recruitment");
+                    setApplicantsPage(1);
+                    void loadRecruitmentData().then(() => loadedTabs.current.add("recruitment"));
+                  }}
+                  disabled={recruitmentLoading}
+                  className="h-8 w-8"
+                >
                   <RefreshCw className={`h-4 w-4 ${recruitmentLoading ? "animate-spin" : ""}`} />
                 </Button>
               </CardHeader>
               <div className="overflow-x-auto w-full text-xs">
-                <table className="w-full text-left border-collapse">
+                <table className="w-full min-w-[640px] text-left border-collapse">
                   <thead>
                     <tr className="border-b border-border/40 bg-muted/20">
-                      <th className="p-3.5 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Candidate Profile</th>
-                      <th className="p-3.5 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Branch Details</th>
-                      <th className="p-3.5 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Applied Domains</th>
-                      <th className="p-3.5 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Submitted On</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Candidate</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider hidden sm:table-cell">Branch</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Domains</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider hidden md:table-cell">Submitted</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/30">
-                    {applicants.length === 0 ? (
+                    {recruitmentLoading && applicants.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="p-8 text-center text-muted-foreground font-semibold">
+                          <Loader2 className="h-5 w-5 animate-spin inline-block mr-2" />
+                          Loading applicants…
+                        </td>
+                      </tr>
+                    ) : applicants.length === 0 ? (
                       <tr>
                         <td colSpan={4} className="p-8 text-center text-muted-foreground font-semibold">
                           No candidate questionnaires submitted yet.
                         </td>
                       </tr>
                     ) : (
-                      applicants.map((app) => (
+                      pagedApplicants.map((app) => (
                         <tr key={app._id} className="hover:bg-muted/10 transition-colors">
-                          <td className="p-3.5">
+                          <td className="p-3">
                             <p className="font-bold text-foreground text-sm">{app.fullname}</p>
-                            <p className="text-[10px] text-muted-foreground font-mono">{app.email}</p>
+                            <p className="text-[10px] text-muted-foreground font-mono break-all">{app.email}</p>
                             <p className="text-[10px] text-primary mt-1">{app.phone_number}</p>
-                            <div className="flex gap-3 mt-1.5">
-                              {app.github && (
-                                <a href={app.github.startsWith("http") ? app.github : `https://${app.github}`} target="_blank" rel="noopener noreferrer" className="text-[10px] text-primary hover:underline font-semibold bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded">
-                                  GitHub
-                                </a>
-                              )}
-                              {app.linkedin && (
-                                <a href={app.linkedin.startsWith("http") ? app.linkedin : `https://${app.linkedin}`} target="_blank" rel="noopener noreferrer" className="text-[10px] text-primary hover:underline font-semibold bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded">
-                                  LinkedIn
-                                </a>
-                              )}
-                            </div>
+                            <p className="text-[10px] text-muted-foreground mt-1 sm:hidden">{app.branch}</p>
                           </td>
-                          <td className="p-3.5 font-medium text-foreground text-sm leading-relaxed">{app.branch}</td>
-                          <td className="p-3.5">
+                          <td className="p-3 font-medium text-foreground text-sm leading-relaxed hidden sm:table-cell">{app.branch}</td>
+                          <td className="p-3">
                             <div className="flex flex-wrap gap-1">
                               {app.domain.map((d) => (
                                 <span key={d} className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[9px] border border-primary/10 font-bold uppercase tracking-wider">
@@ -717,8 +746,8 @@ export default function DashboardPage() {
                               ))}
                             </div>
                           </td>
-                          <td className="p-3.5 text-muted-foreground font-mono text-[10px]">
-                            {new Date(app.createdAt).toLocaleDateString("en-IN")} at {new Date(app.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                          <td className="p-3 text-muted-foreground font-mono text-[10px] hidden md:table-cell">
+                            {new Date(app.createdAt).toLocaleDateString("en-IN")}
                           </td>
                         </tr>
                       ))
@@ -726,6 +755,12 @@ export default function DashboardPage() {
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                page={applicantsPage}
+                pageSize={PAGE_SIZE}
+                total={applicants.length}
+                onPageChange={setApplicantsPage}
+              />
             </Card>
           </div>
         )}
@@ -758,7 +793,7 @@ export default function DashboardPage() {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1">
                         <Label htmlFor="startDate" className="text-xs">Start Date</Label>
                         <Input
@@ -785,7 +820,7 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1">
                         <Label htmlFor="startTime" className="text-xs">Start Time</Label>
                         <Input
@@ -812,7 +847,7 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1">
                         <Label htmlFor="duration" className="text-xs">Slot Duration (mins)</Label>
                         <Input
@@ -894,7 +929,7 @@ export default function DashboardPage() {
                         <div className="space-y-2 max-h-[140px] overflow-y-auto pr-1">
                           {breaks.map((brk, idx) => (
                             <div key={idx} className="flex items-center gap-2 bg-muted/30 p-1.5 rounded-lg border border-border/20">
-                              <div className="flex-1 grid grid-cols-2 gap-2">
+                              <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div className="flex items-center gap-1 bg-background px-1.5 py-0.5 rounded border border-border/20">
                                   <span className="text-[9px] text-muted-foreground uppercase">Start</span>
                                   <input
@@ -967,14 +1002,14 @@ export default function DashboardPage() {
                 <CardDescription className="text-xs">Disable/enable visibility or modify capacity limits of individual slots.</CardDescription>
               </CardHeader>
 
-              <div className="overflow-y-auto max-h-[620px] w-full text-xs">
-                <table className="w-full text-left border-collapse">
+              <div className="overflow-x-auto w-full text-xs">
+                <table className="w-full min-w-[720px] text-left border-collapse">
                   <thead>
                     <tr className="border-b border-border/40 bg-muted/20">
                       <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Slot Time Block</th>
-                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Booked Users</th>
-                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Max Capacity</th>
-                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Status Visibility</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Booked</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Max</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Status</th>
                       <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-right">Action</th>
                     </tr>
                   </thead>
@@ -986,7 +1021,7 @@ export default function DashboardPage() {
                         </td>
                       </tr>
                     ) : (
-                      allSlots.map((slot) => {
+                      pagedSlots.map((slot) => {
                         const dateStr = new Date(slot.dateTime).toLocaleDateString("en-IN", {
                           weekday: "short",
                           day: "numeric",
@@ -1053,6 +1088,12 @@ export default function DashboardPage() {
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                page={slotsPage}
+                pageSize={PAGE_SIZE}
+                total={allSlots.length}
+                onPageChange={setSlotsPage}
+              />
             </Card>
           </div>
         )}
@@ -1092,7 +1133,7 @@ export default function DashboardPage() {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <Label className="text-xs">Status Control Mode</Label>
                       <select
@@ -1130,7 +1171,7 @@ export default function DashboardPage() {
                         </div>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div className="space-y-1">
                           <Label className="text-[10px]">Start Time</Label>
                           <Input
@@ -1163,7 +1204,7 @@ export default function DashboardPage() {
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
                       <Label className="text-xs">Status Control Mode</Label>
                       <select
@@ -1201,7 +1242,7 @@ export default function DashboardPage() {
                         </div>
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         <div className="space-y-1">
                           <Label className="text-[10px]">Start Time</Label>
                           <Input
@@ -1352,7 +1393,7 @@ export default function DashboardPage() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1">
                       <Label htmlFor="eventCategory" className="text-xs">Category Tag</Label>
                       <Input
@@ -1379,7 +1420,7 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1">
                       <Label htmlFor="eventDateText" className="text-xs">Date Label</Label>
                       <Input
@@ -1407,7 +1448,7 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                     <div className="space-y-1">
                       <Label htmlFor="eventPrize" className="text-[10px]">Prize Pool</Label>
                       <Input
@@ -1517,7 +1558,7 @@ export default function DashboardPage() {
                         </td>
                       </tr>
                     ) : (
-                      allEvents.map((evt) => (
+                      pagedEvents.map((evt) => (
                         <tr key={evt._id} className="hover:bg-muted/5 transition-colors">
                           <td className="p-3">
                             <span className="font-bold text-foreground text-sm block">{evt.title}</span>
@@ -1555,11 +1596,17 @@ export default function DashboardPage() {
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                page={eventsPage}
+                pageSize={PAGE_SIZE}
+                total={allEvents.length}
+                onPageChange={setEventsPage}
+              />
             </Card>
           </div>
         )}
 
       </main>
-    </div>
+    </AdminShell>
   );
 }

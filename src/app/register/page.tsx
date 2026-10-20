@@ -14,18 +14,22 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { AuthPageFallback } from "@/components/auth/auth-page-fallback";
 import { registerUser } from "@/services/auth";
 import { getSafeRedirectPath } from "@/lib/safe-redirect";
+import { PASSWORD_HINT, passwordSchema } from "@/lib/password";
 
-const registerSchema = z.object({
-  name: z.string().min(1, "Name is required").trim(),
-  email: z.string().min(1, "Email is required").email("Invalid email address").lowercase().trim(),
-  password: z.string().min(8, "Password must be at least 8 characters"),
-  confirmPassword: z.string().min(8, "Confirm password must be at least 8 characters"),
-}).refine((data) => data.password === data.confirmPassword, {
-  message: "Passwords do not match",
-  path: ["confirmPassword"],
-});
+const registerSchema = z
+  .object({
+    name: z.string().min(1, "Name is required").trim(),
+    email: z.string().min(1, "Email is required").email("Invalid email address").lowercase().trim(),
+    password: passwordSchema,
+    confirmPassword: z.string().min(1, "Confirm password is required"),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  });
 
 type RegisterFormValues = z.infer<typeof registerSchema>;
 
@@ -72,7 +76,7 @@ function RegisterForm() {
       } else {
         setApiError(response.message || "Failed to register account.");
       }
-    } catch (error) {
+    } catch {
       setApiError("A network error occurred. Please check your connection.");
     } finally {
       setLoading(false);
@@ -81,7 +85,6 @@ function RegisterForm() {
 
   return (
     <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Decorative Blur Orbs */}
       <div className="absolute inset-0 -z-10 overflow-hidden">
         <div className="absolute top-1/4 left-1/4 h-80 w-80 rounded-full bg-primary/10 blur-[100px]" />
         <div className="absolute bottom-1/4 right-1/4 h-80 w-80 rounded-full bg-secondary/10 blur-[100px]" />
@@ -92,7 +95,7 @@ function RegisterForm() {
           <div className="h-16 w-16 rounded-xl bg-card/80 border border-primary/20 p-2 flex items-center justify-center shadow-lg">
             <Image
               src={ieeeLogo}
-              alt="Club CMS Logo"
+              alt="IEEE logo"
               width={64}
               height={64}
               className="object-contain h-full w-full"
@@ -110,7 +113,6 @@ function RegisterForm() {
 
         <CardContent>
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {/* Status Messages */}
             {apiError && (
               <div className="flex items-start gap-2.5 p-3 rounded-lg border border-destructive/20 bg-destructive/10 text-sm text-destructive-foreground">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -125,56 +127,47 @@ function RegisterForm() {
               </div>
             )}
 
-            {/* Name Field */}
             <div className="space-y-1.5">
               <Label htmlFor="name">Full Name</Label>
-              <div className="relative">
-                {/* <User className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /> */}
-                <Input
-                  id="name"
-                  type="text"
-                  placeholder="E.g. Rajesh Kumar"
-                  className="pl-9"
-                  error={!!errors.name}
-                  disabled={loading}
-                  {...register("name")}
-                />
-              </div>
+              <Input
+                id="name"
+                type="text"
+                placeholder="E.g. Rajesh Kumar"
+                autoComplete="name"
+                error={!!errors.name}
+                disabled={loading}
+                {...register("name")}
+              />
               {errors.name && (
                 <p className="text-xs font-semibold text-destructive">{errors.name.message}</p>
               )}
             </div>
 
-            {/* Email Field */}
             <div className="space-y-1.5">
               <Label htmlFor="email">VIT Email Address</Label>
-              <div className="relative">
-                {/* <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /> */}
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="name@vit.edu"
-                  className="pl-9"
-                  error={!!errors.email}
-                  disabled={loading}
-                  {...register("email")}
-                />
-              </div>
+              <Input
+                id="email"
+                type="email"
+                placeholder="name@vit.edu"
+                autoComplete="email"
+                error={!!errors.email}
+                disabled={loading}
+                {...register("email")}
+              />
               {errors.email && (
                 <p className="text-xs font-semibold text-destructive">{errors.email.message}</p>
               )}
             </div>
 
-            {/* Password Field */}
             <div className="space-y-1.5">
               <Label htmlFor="password">Password</Label>
               <div className="relative">
-                {/* <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /> */}
                 <Input
                   id="password"
                   type={showPassword ? "text" : "password"}
                   placeholder="••••••••"
-                  className="pl-9 pr-10"
+                  autoComplete="new-password"
+                  className="pr-10"
                   error={!!errors.password}
                   disabled={loading}
                   {...register("password")}
@@ -182,38 +175,35 @@ function RegisterForm() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-3 h-4 w-4 text-muted-foreground hover:text-foreground focus-visible:outline-none"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus-visible:outline-none"
                   disabled={loading}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
+              <p className="text-[10px] text-muted-foreground">{PASSWORD_HINT}</p>
               {errors.password && (
                 <p className="text-xs font-semibold text-destructive">{errors.password.message}</p>
               )}
             </div>
 
-            {/* Confirm Password Field */}
             <div className="space-y-1.5">
               <Label htmlFor="confirmPassword">Confirm Password</Label>
-              <div className="relative">
-                {/* <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /> */}
-                <Input
-                  id="confirmPassword"
-                  type={showPassword ? "text" : "password"}
-                  placeholder="••••••••"
-                  className="pl-9"
-                  error={!!errors.confirmPassword}
-                  disabled={loading}
-                  {...register("confirmPassword")}
-                />
-              </div>
+              <Input
+                id="confirmPassword"
+                type={showPassword ? "text" : "password"}
+                placeholder="••••••••"
+                autoComplete="new-password"
+                error={!!errors.confirmPassword}
+                disabled={loading}
+                {...register("confirmPassword")}
+              />
               {errors.confirmPassword && (
                 <p className="text-xs font-semibold text-destructive">{errors.confirmPassword.message}</p>
               )}
             </div>
 
-            {/* Submit Button */}
             <Button
               type="submit"
               className="w-full flex items-center justify-center gap-2 mt-2"
@@ -228,7 +218,10 @@ function RegisterForm() {
         <CardFooter className="flex flex-col text-center justify-center gap-3.5 border-t border-border/40 pt-4">
           <p className="text-xs text-muted-foreground">
             Already have an account?{" "}
-            <Link href={`/login${safeFrom ? `?from=${encodeURIComponent(safeFrom)}` : ""}`} className="text-primary hover:underline font-semibold">
+            <Link
+              href={`/login${safeFrom ? `?from=${encodeURIComponent(safeFrom)}` : ""}`}
+              className="text-primary hover:underline font-semibold"
+            >
               Sign In
             </Link>
           </p>
@@ -243,7 +236,7 @@ function RegisterForm() {
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<div className="min-h-[calc(100vh-4rem)] flex items-center justify-center text-muted-foreground">Loading...</div>}>
+    <Suspense fallback={<AuthPageFallback />}>
       <RegisterForm />
     </Suspense>
   );

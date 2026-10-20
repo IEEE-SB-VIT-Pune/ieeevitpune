@@ -9,21 +9,22 @@ import { ScrollToTop } from "@/components/ui/scroll-to-top";
 
 const inter = Inter({ subsets: ["latin"] });
 
-const poppins = Poppins({ 
+const poppins = Poppins({
   subsets: ["latin"],
   weight: ["600", "700", "800", "900"],
-  variable: "--font-poppins"
+  variable: "--font-poppins",
 });
 
-const ibmPlexMono = IBM_Plex_Mono({ 
+const ibmPlexMono = IBM_Plex_Mono({
   subsets: ["latin"],
   weight: ["400", "600"],
-  variable: "--font-mono"
+  variable: "--font-mono",
 });
 
 export const metadata: Metadata = {
   title: "IEEE Student Branch",
-  description: "Advancing technology for the benefit of humanity. Join us in our mission to innovate, learn, and grow together.",
+  description:
+    "Advancing technology for the benefit of humanity. Join us in our mission to innovate, learn, and grow together.",
 };
 
 export default function RootLayout({
@@ -33,13 +34,13 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
-      <body className={`${inter.className} ${poppins.variable} ${ibmPlexMono.variable} antialiased min-h-screen flex flex-col has-magnetic-cursor`}>
+      <body
+        className={`${inter.className} ${poppins.variable} ${ibmPlexMono.variable} antialiased min-h-screen flex flex-col has-magnetic-cursor`}
+      >
         <ScrollToTop />
         <TsParticlesBackground />
         <Navbar />
-        <main className="flex-1 pt-16">
-          {children}
-        </main>
+        <main className="flex-1 pt-16">{children}</main>
         <Footer />
         <MagneticCursor />
       </body>
