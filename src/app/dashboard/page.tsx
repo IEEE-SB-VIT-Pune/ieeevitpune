@@ -96,10 +96,19 @@ interface SheetsSyncStatus {
     configured: boolean;
     mode: "SERVICE_ACCOUNT" | "WEBHOOK" | "OAUTH2" | "NONE";
     sheetIdConfigured: boolean;
+    serviceAccountEmail?: string;
+    diagnostic?: string;
   };
   totalOpex: number;
   syncedCount: number;
   unsyncedCount: number;
+  connectionTest?: {
+    ok: boolean;
+    mode: "SERVICE_ACCOUNT" | "WEBHOOK" | "OAUTH2" | "NONE";
+    tabName?: string;
+    error?: string;
+    serviceAccountEmail?: string;
+  };
 }
 
 export default function DashboardPage() {
@@ -157,6 +166,7 @@ export default function DashboardPage() {
   // Google Sheets Auto-Sync States
   const [sheetsStatus, setSheetsStatus] = useState<SheetsSyncStatus | null>(null);
   const [sheetsLoading, setSheetsLoading] = useState(false);
+  const [sheetsTesting, setSheetsTesting] = useState(false);
   const [sheetsSyncing, setSheetsSyncing] = useState(false);
   const [sheetsMessage, setSheetsMessage] = useState<string | null>(null);
   const [sheetsError, setSheetsError] = useState<string | null>(null);
@@ -402,20 +412,37 @@ export default function DashboardPage() {
     }
   };
 
-  // Load Google Sheets Auto-Sync Status
-  const loadSheetsSyncStatus = async () => {
-    setSheetsLoading(true);
+  // Load Google Sheets Auto-Sync Status (optionally running a live connection test)
+  const loadSheetsSyncStatus = async (runTest = false) => {
+    if (runTest) {
+      setSheetsTesting(true);
+    } else {
+      setSheetsLoading(true);
+    }
     setSheetsError(null);
+    if (runTest) setSheetsMessage(null);
     try {
-      const res = await fetch("/api/admin/sync-sheets");
+      const res = await fetch(`/api/admin/sync-sheets${runTest ? "?test=1" : ""}`);
       const data = await res.json();
       if (data.success) {
-        setSheetsStatus({
+        setSheetsStatus((prev) => ({
           authStatus: data.authStatus,
           totalOpex: data.totalOpex ?? 0,
           syncedCount: data.syncedCount ?? 0,
           unsyncedCount: data.unsyncedCount ?? 0,
-        });
+          connectionTest: runTest ? data.connectionTest : prev?.connectionTest,
+        }));
+        if (runTest && data.connectionTest) {
+          if (data.connectionTest.ok) {
+            setSheetsMessage(
+              `Live connection verified! Target sheet tab: "${data.connectionTest.tabName || "OPEX_Responses"}".`
+            );
+          } else {
+            setSheetsError(
+              data.connectionTest.error || "Google Sheets connection test failed."
+            );
+          }
+        }
       } else {
         setSheetsError(data.message || "Failed to load Google Sheets sync status.");
       }
@@ -423,7 +450,11 @@ export default function DashboardPage() {
       console.error("Failed to fetch Google Sheets sync status", err);
       setSheetsError("Network error while checking Google Sheets status.");
     } finally {
-      setSheetsLoading(false);
+      if (runTest) {
+        setSheetsTesting(false);
+      } else {
+        setSheetsLoading(false);
+      }
     }
   };
 
@@ -436,27 +467,33 @@ export default function DashboardPage() {
       const res = await fetch("/api/admin/sync-sheets", { method: "POST" });
       const data = await res.json();
       if (data.success) {
-        if (data.syncedNow > 0) {
+        if (data.syncedNow > 0 && (!data.failedCount || data.failedCount === 0)) {
           setSheetsMessage(
-            `Synced ${data.syncedNow} row${data.syncedNow === 1 ? "" : "s"} to Google Sheets${
-              data.failedCount > 0 ? ` (${data.failedCount} failed)` : ""
-            }.`
+            `Synced ${data.syncedNow} row${data.syncedNow === 1 ? "" : "s"} to Google Sheets.`
           );
+        } else if (data.syncedNow > 0 && data.failedCount > 0) {
+          setSheetsMessage(
+            `Synced ${data.syncedNow} row${data.syncedNow === 1 ? "" : "s"} (${data.failedCount} failed).`
+          );
+          if (data.lastError) {
+            setSheetsError(data.lastError);
+          }
         } else if (data.remainingUnsynced === 0) {
           setSheetsMessage("All OPEX applications are already synced to Google Sheets.");
         } else {
           setSheetsError(
-            `Unable to sync ${data.failedCount} row(s). Please check Google Sheets credentials and sheet sharing permissions.`
+            data.lastError ||
+              `Unable to sync ${data.failedCount} row(s). Please check Google Sheets credentials and sheet sharing permissions.`
           );
         }
-        await loadSheetsSyncStatus();
+        await loadSheetsSyncStatus(false);
         if (loadedTabs.current.has("recruitment")) {
           void loadRecruitmentData();
         }
       } else {
-        setSheetsError(data.message || "Failed to sync rows to Google Sheets.");
+        setSheetsError(data.lastError || data.message || "Failed to sync rows to Google Sheets.");
         if (data.authStatus) {
-          await loadSheetsSyncStatus();
+          await loadSheetsSyncStatus(false);
         }
       }
     } catch (err) {
@@ -1825,34 +1862,57 @@ export default function DashboardPage() {
                     )}
 
                     {/* Auth Mode & Sheet Status Row */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl border border-border/40 bg-muted/10">
-                      <div className="space-y-0.5 min-w-0">
-                        <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                          Authentication Mode
-                        </p>
-                        <p className="text-xs font-semibold text-foreground">
-                          {(() => {
-                            const mode = sheetsStatus?.authStatus?.mode;
-                            if (mode === "SERVICE_ACCOUNT") return "Service Account (Zero-Expiry)";
-                            if (mode === "WEBHOOK") return "Apps Script Webhook";
-                            if (mode === "OAUTH2") return "OAuth2 (Legacy)";
-                            return "Not Configured";
-                          })()}
-                        </p>
+                    <div className="p-3 rounded-xl border border-border/40 bg-muted/10 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Authentication Mode
+                          </p>
+                          <p className="text-xs font-semibold text-foreground">
+                            {(() => {
+                              const mode = sheetsStatus?.authStatus?.mode;
+                              if (mode === "SERVICE_ACCOUNT") return "Service Account (Zero-Expiry)";
+                              if (mode === "WEBHOOK") return "Apps Script Webhook";
+                              if (mode === "OAUTH2") return "OAuth2 (Legacy)";
+                              return "Not Configured";
+                            })()}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                            sheetsStatus?.authStatus?.mode === "SERVICE_ACCOUNT" ||
+                            sheetsStatus?.authStatus?.mode === "WEBHOOK"
+                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
+                              : sheetsStatus?.authStatus?.mode === "OAUTH2"
+                                ? "bg-amber-500/10 text-amber-400 border-amber-500/25"
+                                : "bg-destructive/10 text-destructive border-destructive/25"
+                          }`}
+                        >
+                          {sheetsStatus?.authStatus?.configured ? "CONFIGURED" : "NOT CONFIGURED"}
+                        </span>
                       </div>
-                      <span
-                        className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
-                          sheetsStatus?.authStatus?.mode === "SERVICE_ACCOUNT" ||
-                          sheetsStatus?.authStatus?.mode === "WEBHOOK"
-                            ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
-                            : sheetsStatus?.authStatus?.mode === "OAUTH2"
-                              ? "bg-amber-500/10 text-amber-400 border-amber-500/25"
-                              : "bg-destructive/10 text-destructive border-destructive/25"
-                        }`}
-                      >
-                        {sheetsStatus?.authStatus?.configured ? "CONNECTED" : "NOT CONFIGURED"}
-                      </span>
+
+                      {sheetsStatus?.authStatus?.serviceAccountEmail && (
+                        <div className="pt-2 border-t border-border/30 space-y-0.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Service Account Email (Share Sheet as Editor)
+                          </p>
+                          <code className="block text-[11px] font-mono text-primary break-all select-all">
+                            {sheetsStatus.authStatus.serviceAccountEmail}
+                          </code>
+                        </div>
+                      )}
                     </div>
+
+                    {/* Configuration Diagnostic Warning */}
+                    {sheetsStatus?.authStatus?.diagnostic && (
+                      <div className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-300">
+                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+                        <span className="break-words leading-relaxed">
+                          {sheetsStatus.authStatus.diagnostic}
+                        </span>
+                      </div>
+                    )}
 
                     {/* Synced vs Unsynced Counters */}
                     <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
@@ -1882,25 +1942,42 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <Button
-                      type="button"
-                      onClick={() => void handleSyncSheetsNow()}
-                      disabled={sheetsSyncing || sheetsLoading || !sheetsStatus?.authStatus?.configured}
-                      className="w-full h-10 gap-2 text-xs font-bold uppercase"
-                    >
-                      {sheetsSyncing ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <CloudUpload className="h-4 w-4" />
-                      )}
-                      {sheetsSyncing
-                        ? "Syncing Rows to Google Sheets..."
-                        : `Sync Unsynced Rows Now${
-                            sheetsStatus && sheetsStatus.unsyncedCount > 0
-                              ? ` (${sheetsStatus.unsyncedCount})`
-                              : ""
-                          }`}
-                    </Button>
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void loadSheetsSyncStatus(true)}
+                        disabled={sheetsTesting || sheetsLoading || sheetsSyncing}
+                        className="h-10 gap-2 text-xs font-bold uppercase sm:w-auto"
+                      >
+                        {sheetsTesting ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4" />
+                        )}
+                        {sheetsTesting ? "Testing..." : "Test Connection"}
+                      </Button>
+
+                      <Button
+                        type="button"
+                        onClick={() => void handleSyncSheetsNow()}
+                        disabled={sheetsSyncing || sheetsLoading || sheetsTesting || !sheetsStatus?.authStatus?.configured}
+                        className="flex-1 h-10 gap-2 text-xs font-bold uppercase"
+                      >
+                        {sheetsSyncing ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CloudUpload className="h-4 w-4" />
+                        )}
+                        {sheetsSyncing
+                          ? "Syncing Rows..."
+                          : `Sync Unsynced Rows Now${
+                              sheetsStatus && sheetsStatus.unsyncedCount > 0
+                                ? ` (${sheetsStatus.unsyncedCount})`
+                                : ""
+                            }`}
+                      </Button>
+                    </div>
                   </CardContent>
                 </Card>
               </div>

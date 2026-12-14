@@ -5,9 +5,10 @@ import { OpexApplication } from "@/models/OpexApplication";
 import {
   appendOpexToGoogleSheet,
   getGoogleSheetsAuthStatus,
+  testGoogleSheetsConnection,
 } from "@/lib/google";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const admin = await getAdminSessionUser();
     if (!admin) {
@@ -20,9 +21,12 @@ export async function GET() {
     await connectDB();
 
     const authStatus = getGoogleSheetsAuthStatus();
-    const [totalOpex, syncedCount] = await Promise.all([
+    const shouldTest = new URL(request.url).searchParams.get("test") === "1";
+
+    const [totalOpex, syncedCount, connectionTest] = await Promise.all([
       OpexApplication.countDocuments({}),
       OpexApplication.countDocuments({ googleSheetSynced: true }),
+      shouldTest ? testGoogleSheetsConnection() : Promise.resolve(undefined),
     ]);
     const unsyncedCount = Math.max(0, totalOpex - syncedCount);
 
@@ -32,6 +36,7 @@ export async function GET() {
       totalOpex,
       syncedCount,
       unsyncedCount,
+      ...(connectionTest ? { connectionTest } : {}),
     });
   } catch (error: unknown) {
     console.error("GET /api/admin/sync-sheets error:", error);
@@ -70,11 +75,14 @@ export async function POST() {
     }
 
     if (!authStatus.configured) {
+      const configError =
+        authStatus.diagnostic ||
+        "Google Sheets is not configured. Set Service Account credentials and GOOGLE_OPEX_SHEET_ID (or GOOGLE_SHEETS_WEBHOOK_URL).";
       return NextResponse.json(
         {
           success: false,
-          message:
-            "Google Sheets is not configured. Set Service Account credentials and GOOGLE_OPEX_SHEET_ID (or GOOGLE_SHEETS_WEBHOOK_URL).",
+          message: configError,
+          lastError: configError,
           syncedNow: 0,
           failedCount: unsyncedApps.length,
           remainingUnsynced: unsyncedApps.length,
@@ -86,6 +94,7 @@ export async function POST() {
 
     let syncedNow = 0;
     let failedCount = 0;
+    let lastError: string | undefined;
 
     for (const app of unsyncedApps) {
       const result = await appendOpexToGoogleSheet({
@@ -113,6 +122,9 @@ export async function POST() {
         syncedNow += 1;
       } else {
         failedCount += 1;
+        if (result.error) {
+          lastError = result.error;
+        }
         console.warn(
           `[Admin Sync Sheets] Failed to sync ${app.collegeEmail}:`,
           result.error
@@ -130,6 +142,7 @@ export async function POST() {
       failedCount,
       remainingUnsynced,
       authStatus,
+      ...(lastError ? { lastError } : {}),
     });
   } catch (error: unknown) {
     console.error("POST /api/admin/sync-sheets error:", error);

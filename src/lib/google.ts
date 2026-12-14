@@ -15,6 +15,16 @@ export interface GoogleSheetsAuthStatus {
   configured: boolean;
   mode: GoogleSheetsAuthMode;
   sheetIdConfigured: boolean;
+  serviceAccountEmail?: string;
+  diagnostic?: string;
+}
+
+export interface GoogleSheetsConnectionTestResult {
+  ok: boolean;
+  mode: GoogleSheetsAuthMode;
+  tabName?: string;
+  error?: string;
+  serviceAccountEmail?: string;
 }
 
 export interface OpexSheetRowInput {
@@ -62,74 +72,182 @@ let serviceAccountSheets: any = null;
 let oAuthSheets: any = null;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let sheets: any = null;
+let serviceAccountEmail: string | undefined;
+let serviceAccountDiagnostic: string | undefined;
+
+function normalizePrivateKey(raw: string): string {
+  let key = raw.trim();
+  while (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1).trim();
+  }
+  return key
+    .replace(/\\\\r\\\\n/g, "\n")
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\\\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .trim();
+}
 
 function isValidPemPrivateKey(key: string): boolean {
   return key.includes("-----BEGIN") && key.includes("PRIVATE KEY-----");
 }
 
-function parseServiceAccountCredentials(): { email: string; key: string } | null {
-  const rawJsonEnv = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
-  if (rawJsonEnv) {
-    try {
-      const unwrapped =
-        (rawJsonEnv.startsWith('"') && rawJsonEnv.endsWith('"')) ||
-        (rawJsonEnv.startsWith("'") && rawJsonEnv.endsWith("'"))
-          ? rawJsonEnv.slice(1, -1)
-          : rawJsonEnv;
-
-      let parsed: { client_email?: string; private_key?: string };
-      try {
-        parsed = JSON.parse(unwrapped);
-      } catch {
-        const decoded = Buffer.from(unwrapped, "base64").toString("utf8");
-        parsed = JSON.parse(decoded);
-      }
-
-      if (parsed.client_email && parsed.private_key) {
-        const normalizedKey = parsed.private_key.replace(/\\n/g, "\n");
-        if (!isValidPemPrivateKey(normalizedKey)) {
-          console.warn(
-            '⚠️ [Google Sheets] Service Account private_key in GOOGLE_SERVICE_ACCOUNT_JSON is not a valid PEM key (expected "-----BEGIN PRIVATE KEY-----..."). Falling back to Webhook/OAuth2 if configured.'
-          );
-          return null;
-        }
-        return {
-          email: parsed.client_email.trim(),
-          key: normalizedKey,
-        };
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Unknown error";
-      console.error("❌ Failed to parse GOOGLE_SERVICE_ACCOUNT_JSON:", msg);
-    }
+function tryParseServiceAccountJson(
+  raw: string
+): { client_email?: string; private_key?: string } | null {
+  let unwrapped = raw.trim();
+  while (
+    (unwrapped.startsWith('"') && unwrapped.endsWith('"')) ||
+    (unwrapped.startsWith("'") && unwrapped.endsWith("'"))
+  ) {
+    unwrapped = unwrapped.slice(1, -1).trim();
   }
 
-  const email = cleanEnvVar(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL);
-  const rawKey = cleanEnvVar(process.env.GOOGLE_PRIVATE_KEY);
-  if (email && rawKey) {
-    const normalizedKey = rawKey.replace(/\\n/g, "\n");
-    if (!isValidPemPrivateKey(normalizedKey)) {
-      console.warn(
-        '⚠️ [Google Sheets] GOOGLE_PRIVATE_KEY is not a valid PEM private key (expected "-----BEGIN PRIVATE KEY-----..."). Make sure you copied "private_key" (not "private_key_id") from your Service Account JSON. Falling back to Webhook/OAuth2 if configured.'
-      );
+  try {
+    const parsed = JSON.parse(unwrapped);
+    if (parsed && typeof parsed === "object") return parsed;
+  } catch {
+    // Try base64-encoded JSON
+    try {
+      const decoded = Buffer.from(unwrapped, "base64").toString("utf8");
+      const parsed = JSON.parse(decoded);
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {
       return null;
     }
+  }
+  return null;
+}
+
+function parseServiceAccountCredentials(): {
+  credentials: { email: string; key: string } | null;
+  email?: string;
+  diagnostic?: string;
+} {
+  const rawJsonEnv = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJsonEnv) {
+    const parsed = tryParseServiceAccountJson(rawJsonEnv);
+    if (!parsed) {
+      return {
+        credentials: null,
+        diagnostic:
+          "GOOGLE_SERVICE_ACCOUNT_JSON could not be parsed as valid JSON or base64-encoded JSON.",
+      };
+    }
+
+    const jsonEmail = typeof parsed.client_email === "string" ? parsed.client_email.trim() : "";
+    const jsonKey = typeof parsed.private_key === "string" ? normalizePrivateKey(parsed.private_key) : "";
+
+    if (!jsonEmail || !jsonKey) {
+      return {
+        credentials: null,
+        email: jsonEmail || undefined,
+        diagnostic:
+          "GOOGLE_SERVICE_ACCOUNT_JSON is missing 'client_email' or 'private_key'.",
+      };
+    }
+
+    if (!isValidPemPrivateKey(jsonKey)) {
+      return {
+        credentials: null,
+        email: jsonEmail,
+        diagnostic:
+          "GOOGLE_PRIVATE_KEY is not a valid PEM private key. Copy the full 'private_key' (starting with -----BEGIN PRIVATE KEY-----) from your Service Account JSON key file, not 'private_key_id'.",
+      };
+    }
+
     return {
-      email,
-      key: normalizedKey,
+      credentials: { email: jsonEmail, key: jsonKey },
+      email: jsonEmail,
     };
   }
 
-  return null;
+  let email = cleanEnvVar(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL);
+  const rawKeyEnv = process.env.GOOGLE_PRIVATE_KEY?.trim();
+
+  if (rawKeyEnv) {
+    // Handle case where user pasted the entire Service Account JSON (or base64 JSON) into GOOGLE_PRIVATE_KEY
+    const maybeJson = tryParseServiceAccountJson(rawKeyEnv);
+    if (maybeJson && typeof maybeJson.private_key === "string") {
+      if (!email && typeof maybeJson.client_email === "string") {
+        email = maybeJson.client_email.trim();
+      }
+      const normalizedJsonKey = normalizePrivateKey(maybeJson.private_key);
+      if (!isValidPemPrivateKey(normalizedJsonKey)) {
+        return {
+          credentials: null,
+          email: email || undefined,
+          diagnostic:
+            "GOOGLE_PRIVATE_KEY is not a valid PEM private key. Copy the full 'private_key' (starting with -----BEGIN PRIVATE KEY-----) from your Service Account JSON key file, not 'private_key_id'.",
+        };
+      }
+      if (!email) {
+        return {
+          credentials: null,
+          diagnostic:
+            "GOOGLE_PRIVATE_KEY is set, but GOOGLE_SERVICE_ACCOUNT_EMAIL is missing.",
+        };
+      }
+      return {
+        credentials: { email, key: normalizedJsonKey },
+        email,
+      };
+    }
+
+    const normalizedKey = normalizePrivateKey(rawKeyEnv);
+    if (!isValidPemPrivateKey(normalizedKey)) {
+      return {
+        credentials: null,
+        email: email || undefined,
+        diagnostic:
+          "GOOGLE_PRIVATE_KEY is not a valid PEM private key. Copy the full 'private_key' (starting with -----BEGIN PRIVATE KEY-----) from your Service Account JSON key file, not 'private_key_id'.",
+      };
+    }
+
+    if (!email) {
+      return {
+        credentials: null,
+        diagnostic:
+          "GOOGLE_PRIVATE_KEY is set, but GOOGLE_SERVICE_ACCOUNT_EMAIL is missing.",
+      };
+    }
+
+    return {
+      credentials: { email, key: normalizedKey },
+      email,
+    };
+  }
+
+  if (email) {
+    return {
+      credentials: null,
+      email,
+      diagnostic:
+        "GOOGLE_SERVICE_ACCOUNT_EMAIL is set, but GOOGLE_PRIVATE_KEY is missing.",
+    };
+  }
+
+  return { credentials: null };
 }
 
 // 1. Primary Sheets Auth: Google Service Account (never expires)
 try {
-  const sa = parseServiceAccountCredentials();
-  if (sa) {
+  const saResult = parseServiceAccountCredentials();
+  serviceAccountEmail = saResult.email;
+  serviceAccountDiagnostic = saResult.diagnostic;
+
+  if (saResult.diagnostic) {
+    console.warn(`⚠️ [Google Sheets] ${saResult.diagnostic}`);
+  }
+
+  if (saResult.credentials) {
     const jwtAuth = new google.auth.JWT({
-      email: sa.email,
-      key: sa.key,
+      email: saResult.credentials.email,
+      key: saResult.credentials.key,
       scopes: ["https://www.googleapis.com/auth/spreadsheets"],
     });
     serviceAccountSheets = google.sheets({ version: "v4", auth: jwtAuth });
@@ -138,6 +256,7 @@ try {
   }
 } catch (error: unknown) {
   const msg = error instanceof Error ? error.message : "Unknown error";
+  serviceAccountDiagnostic = `Service Account initialization failed: ${msg}`;
   console.error("❌ Error setting up Google Service Account client:", msg);
 }
 
@@ -198,6 +317,13 @@ export function getGoogleSheetsAuthStatus(): GoogleSheetsAuthStatus {
       configured: sheetIdConfigured,
       mode: "SERVICE_ACCOUNT",
       sheetIdConfigured,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+      ...(!sheetIdConfigured
+        ? {
+            diagnostic:
+              "Service Account credentials are valid, but GOOGLE_OPEX_SHEET_ID (or GOOGLE_RESPONSE_SHEET_ID) is not set.",
+          }
+        : {}),
     };
   }
   if (webhookUrl) {
@@ -205,6 +331,8 @@ export function getGoogleSheetsAuthStatus(): GoogleSheetsAuthStatus {
       configured: true,
       mode: "WEBHOOK",
       sheetIdConfigured,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+      ...(serviceAccountDiagnostic ? { diagnostic: serviceAccountDiagnostic } : {}),
     };
   }
   if (oAuthSheets) {
@@ -212,13 +340,111 @@ export function getGoogleSheetsAuthStatus(): GoogleSheetsAuthStatus {
       configured: sheetIdConfigured,
       mode: "OAUTH2",
       sheetIdConfigured,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+      ...(serviceAccountDiagnostic
+        ? { diagnostic: serviceAccountDiagnostic }
+        : !sheetIdConfigured
+        ? {
+            diagnostic:
+              "OAuth2 client is configured, but GOOGLE_OPEX_SHEET_ID (or GOOGLE_RESPONSE_SHEET_ID) is not set.",
+          }
+        : {}),
     };
   }
   return {
     configured: false,
     mode: "NONE",
     sheetIdConfigured,
+    ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    diagnostic:
+      serviceAccountDiagnostic ||
+      "No Google Sheets credentials configured. Set GOOGLE_SERVICE_ACCOUNT_EMAIL + GOOGLE_PRIVATE_KEY (or GOOGLE_SERVICE_ACCOUNT_JSON) and GOOGLE_OPEX_SHEET_ID.",
   };
+}
+
+export async function testGoogleSheetsConnection(): Promise<GoogleSheetsConnectionTestResult> {
+  const status = getGoogleSheetsAuthStatus();
+  const spreadsheetId =
+    cleanEnvVar(process.env.GOOGLE_OPEX_SHEET_ID) ||
+    cleanEnvVar(process.env.GOOGLE_RESPONSE_SHEET_ID);
+
+  if (status.mode === "WEBHOOK") {
+    return {
+      ok: true,
+      mode: "WEBHOOK",
+      tabName: "Webhook",
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    };
+  }
+
+  const activeClient = serviceAccountSheets || oAuthSheets;
+  if (!activeClient || !spreadsheetId) {
+    return {
+      ok: false,
+      mode: status.mode,
+      error:
+        status.diagnostic ||
+        (!spreadsheetId
+          ? "GOOGLE_OPEX_SHEET_ID (or GOOGLE_RESPONSE_SHEET_ID) is not configured."
+          : "Google Sheets client is not initialized."),
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    };
+  }
+
+  try {
+    const meta = await activeClient.spreadsheets.get({
+      spreadsheetId,
+      fields: "properties.title,sheets.properties.title",
+    });
+
+    const titles: string[] = (meta.data.sheets || [])
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((s: any) => s?.properties?.title)
+      .filter((t: unknown): t is string => typeof t === "string" && t.length > 0);
+
+    const tabName = titles.includes("OPEX_Responses")
+      ? "OPEX_Responses"
+      : titles.includes("Sheet1")
+      ? "Sheet1"
+      : titles[0] || "Sheet1";
+
+    return {
+      ok: true,
+      mode: status.mode,
+      tabName,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    };
+  } catch (err: unknown) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const anyErr = err as any;
+    const httpStatus = Number(anyErr?.code || anyErr?.response?.status || 0);
+    const rawMsg =
+      anyErr?.response?.data?.error?.message ||
+      (err instanceof Error ? err.message : "Unknown Google Sheets error");
+
+    let friendlyError = rawMsg;
+    if (httpStatus === 403 || /permission|caller does not have permission/i.test(rawMsg)) {
+      friendlyError = `Permission denied: share the Google Sheet with ${
+        serviceAccountEmail || "your Service Account email"
+      } as Editor.`;
+    } else if (httpStatus === 404 || /not found/i.test(rawMsg)) {
+      friendlyError = `Spreadsheet not found: check GOOGLE_OPEX_SHEET_ID (${spreadsheetId}).`;
+    } else if (/invalid_grant/i.test(rawMsg)) {
+      friendlyError = serviceAccountDiagnostic
+        ? `${serviceAccountDiagnostic} (Fallback OAuth2 token also expired: invalid_grant.)`
+        : "OAuth2 refresh token expired (invalid_grant). Configure a Google Service Account for zero-expiry sync.";
+    } else if (/DECODER routines|PEM|unsupported/i.test(rawMsg)) {
+      friendlyError =
+        "GOOGLE_PRIVATE_KEY could not be decoded as a PEM key. Re-copy the full 'private_key' (starting with -----BEGIN PRIVATE KEY-----) from your Service Account JSON.";
+    }
+
+    return {
+      ok: false,
+      mode: status.mode,
+      error: friendlyError,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    };
+  }
 }
 
 function handleGoogleError(actionName: string, error: any) {
