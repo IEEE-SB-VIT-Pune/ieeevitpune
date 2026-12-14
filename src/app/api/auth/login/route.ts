@@ -46,6 +46,17 @@ export async function POST(request: Request) {
     }
 
     // 4. Generate JWT
+    const jwtSecret = process.env.JWT_SECRET?.trim();
+    if (!jwtSecret || jwtSecret.length < 32) {
+      console.error(
+        "❌ [Auth Login] JWT_SECRET is missing or shorter than 32 characters. Configure JWT_SECRET in your environment variables."
+      );
+      return NextResponse.json(
+        { success: false, message: "Server authentication is misconfigured." },
+        { status: 500 }
+      );
+    }
+
     const payload = {
       id: user._id.toString(),
       role: user.role,
@@ -65,7 +76,7 @@ export async function POST(request: Request) {
     cookieStore.set("token", token, {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
+      sameSite: "lax",
       path: "/",
       maxAge,
     });
