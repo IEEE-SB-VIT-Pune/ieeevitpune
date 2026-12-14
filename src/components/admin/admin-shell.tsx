@@ -40,8 +40,8 @@ export function AdminShell({
   };
 
   return (
-    <div className="relative z-10 min-h-[calc(100vh-4rem)]">
-      <div className="mx-auto max-w-7xl px-3 sm:px-4 md:px-6 py-4 sm:py-6">
+    <div className="relative z-10 min-h-[calc(100vh-4rem)] w-full overflow-x-clip">
+      <div className="mx-auto max-w-[1600px] w-full px-3 sm:px-5 lg:px-8 py-4 sm:py-6">
         <header className="flex flex-col gap-4 border-b border-border/50 pb-4 mb-4 sm:mb-6">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
