@@ -2,13 +2,15 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Calendar,
+  CheckCircle2,
   Clock,
   ExternalLink,
   MapPin,
-  Ticket,
+  Users,
   X,
   Maximize2,
   Phone,
@@ -19,7 +21,48 @@ import {
 import { useOutsideClick } from "@/hooks/use-outside-click";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import type { Event } from "./events";
+import type { Event, EventCTA } from "./events";
+
+function EventCtaButton({
+  cta,
+  size = "default",
+  className,
+}: {
+  cta: EventCTA;
+  size?: "default" | "lg";
+  className?: string;
+}) {
+  const Icon = cta.icon;
+  const isInternal = cta.href.startsWith("/");
+  const classes = cn(
+    buttonVariants({
+      variant: cta.variant === "secondary" ? "outline" : "default",
+      size,
+    }),
+    className
+  );
+
+  if (isInternal) {
+    return (
+      <Link href={cta.href} className={classes}>
+        <Icon className="h-4 w-4 shrink-0" />
+        {cta.label}
+      </Link>
+    );
+  }
+
+  return (
+    <a
+      href={cta.href}
+      target={cta.href.startsWith("http") ? "_blank" : undefined}
+      rel={cta.href.startsWith("http") ? "noreferrer" : undefined}
+      className={classes}
+    >
+      <Icon className="h-4 w-4 shrink-0" />
+      {cta.label}
+    </a>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Real Fullscreen Poster Lightbox (Expands to fill viewport height & width)
@@ -143,7 +186,7 @@ export function FeaturedEventShowcase({ event }: { event: Event }) {
                     setLightboxOpen(true);
                   }
                 }}
-                className="group/poster relative aspect-[921/1536] w-full cursor-zoom-in overflow-hidden rounded-xl border border-white/10 bg-black/60 shadow-lg transition-all duration-300 hover:border-primary/50 hover:shadow-[0_0_30px_rgba(0,217,255,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="group/poster relative aspect-[3/4] w-full cursor-zoom-in overflow-hidden rounded-xl border border-white/10 bg-black/60 shadow-lg transition-all duration-300 hover:border-primary/50 hover:shadow-[0_0_30px_rgba(0,217,255,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 aria-label="Click to view full poster in fullscreen"
               >
                 {event.image ? (
@@ -167,12 +210,17 @@ export function FeaturedEventShowcase({ event }: { event: Event }) {
           </div>
 
           {/* Clean, Simplistic Details Section */}
-          <div className="flex flex-1 flex-col justify-center space-y-4">
-            {/* Clean Category & Mode Line */}
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
+          <div className="flex min-w-0 flex-1 flex-col justify-center space-y-4">
+            {/* Clean Category, Mode & Badge Line */}
+            <div className="flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wider text-primary">
               <span>{event.category}</span>
               <span className="text-muted-foreground/60">•</span>
               <span className="text-muted-foreground">{event.mode}</span>
+              {event.badge ? (
+                <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-primary">
+                  {event.badge}
+                </span>
+              ) : null}
             </div>
 
             {/* Main Title & Subtitle */}
@@ -192,51 +240,52 @@ export function FeaturedEventShowcase({ event }: { event: Event }) {
               {event.shortDescription}
             </p>
 
+            {/* Key Highlights */}
+            {event.highlights?.length ? (
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {event.highlights.map((highlight) => (
+                  <li
+                    key={highlight}
+                    className="flex items-start gap-2 rounded-xl border border-border/60 bg-background/40 px-3 py-2 text-xs font-medium text-foreground/90"
+                  >
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                    <span className="leading-snug">{highlight}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
             {/* Clean Metadata Line (Date, Time, Venue) */}
             <div className="flex flex-wrap gap-y-2 gap-x-5 border-y border-border/50 py-3.5 text-xs text-muted-foreground sm:text-sm">
               <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                <Calendar className="h-4 w-4 text-primary" />
+                <Calendar className="h-4 w-4 shrink-0 text-primary" />
                 {event.date}
               </span>
 
               {event.time ? (
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                  <Clock className="h-4 w-4 text-primary" />
+                  <Clock className="h-4 w-4 shrink-0 text-primary" />
                   {event.time}
                 </span>
               ) : null}
 
               {event.venue ? (
                 <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <MapPin className="h-4 w-4 text-primary" />
+                  <MapPin className="h-4 w-4 shrink-0 text-primary" />
                   {event.venue}
                 </span>
               ) : null}
             </div>
 
             {/* Action Buttons */}
-            <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:items-center sm:gap-3">
-              {event.ctas?.map((cta) => {
-                const Icon = cta.icon;
-                return (
-                  <a
-                    key={cta.label}
-                    href={cta.href}
-                    target={cta.href.startsWith("http") ? "_blank" : undefined}
-                    rel={cta.href.startsWith("http") ? "noreferrer" : undefined}
-                    className={cn(
-                      buttonVariants({
-                        variant: cta.variant === "secondary" ? "outline" : "default",
-                        size: "default",
-                      }),
-                      "w-full sm:w-auto font-bold gap-2 shadow-[0_0_15px_rgba(0,217,255,0.3)] transition-all hover:shadow-[0_0_25px_rgba(0,217,255,0.45)]"
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                    {cta.label}
-                  </a>
-                );
-              })}
+            <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+              {event.ctas?.map((cta) => (
+                <EventCtaButton
+                  key={cta.label}
+                  cta={cta}
+                  className="w-full sm:w-auto font-bold gap-2 shadow-[0_0_15px_rgba(0,217,255,0.3)] transition-all hover:shadow-[0_0_25px_rgba(0,217,255,0.45)]"
+                />
+              ))}
 
               <button
                 type="button"
@@ -250,17 +299,21 @@ export function FeaturedEventShowcase({ event }: { event: Event }) {
                 )}
               >
                 <Info className="h-4 w-4" />
-                Full Schedule & Details
+                {event.schedule?.length
+                  ? "Full Schedule & Details"
+                  : "View Full Details"}
               </button>
 
-              <button
-                type="button"
-                onClick={() => setLightboxOpen(true)}
-                className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
-              >
-                <Maximize2 className="h-3.5 w-3.5" />
-                View Fullscreen
-              </button>
+              {event.image ? (
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  className="inline-flex w-full sm:w-auto items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  View Fullscreen
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
@@ -315,40 +368,67 @@ export function EventCard({ event }: { event: Event }) {
         {/* Media Box */}
         <div
           className={cn(
-            "relative w-full overflow-hidden bg-muted/40",
-            isPortrait ? "aspect-[4/5] bg-black/80" : "aspect-[16/9]"
+            "relative aspect-[16/10] w-full overflow-hidden bg-muted/40",
+            isPortrait && event.image ? "bg-black/85" : ""
           )}
         >
           {event.image ? (
-            <Image
-              src={event.image}
-              alt={event.title}
-              fill
-              sizes="(max-width: 768px) 100vw, 50vw"
-              className={cn(
-                "transition-transform duration-500 group-hover:scale-[1.02]",
-                isPortrait ? "object-contain p-2" : "object-cover object-center"
-              )}
-            />
+            <>
+              {isPortrait ? (
+                <Image
+                  src={event.image}
+                  alt=""
+                  fill
+                  aria-hidden="true"
+                  sizes="(max-width: 768px) 100vw, 50vw"
+                  className="scale-110 object-cover opacity-30 blur-xl"
+                />
+              ) : null}
+              <Image
+                src={event.image}
+                alt={event.title}
+                fill
+                sizes="(max-width: 768px) 100vw, 50vw"
+                className={cn(
+                  "relative z-10 transition-transform duration-500 group-hover:scale-[1.03]",
+                  isPortrait ? "object-contain p-2.5" : "object-cover object-center"
+                )}
+              />
+            </>
           ) : (
-            <div className="grid h-full place-items-center text-sm font-medium text-muted-foreground">
-              Event image coming soon
+            <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-primary/20 via-card to-purple-500/20 p-6 text-center">
+              <div className="pointer-events-none absolute -right-8 -top-8 h-32 w-32 rounded-full bg-primary/20 blur-2xl" />
+              <div className="pointer-events-none absolute -bottom-8 -left-8 h-32 w-32 rounded-full bg-purple-500/20 blur-2xl" />
+              <div className="relative z-10 flex h-12 w-12 items-center justify-center rounded-2xl border border-primary/30 bg-background/70 text-primary shadow-lg backdrop-blur-sm">
+                <Users className="h-6 w-6" />
+              </div>
+              <p className="relative z-10 mt-3 text-[11px] font-bold uppercase tracking-[0.2em] text-primary">
+                {event.category} • {event.mode}
+              </p>
+              <p className="relative z-10 mt-1 line-clamp-1 text-base font-black uppercase tracking-tight text-foreground sm:text-lg">
+                {event.title}
+              </p>
             </div>
           )}
 
-          {/* Clean Subtle Top Mode Badge (Optional, only if mode) */}
+          {/* Top Badge */}
+          {event.badge ? (
+            <span className="absolute left-3 top-3 z-20 rounded-full border border-white/15 bg-black/75 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-primary backdrop-blur-md">
+              {event.badge}
+            </span>
+          ) : null}
         </div>
 
         {/* Content Box */}
         <div className="flex flex-1 flex-col p-4 sm:p-5">
-          <div className="mb-2 flex items-center gap-3 text-xs text-muted-foreground">
+          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1 font-medium text-foreground">
-              <Calendar className="h-3.5 w-3.5 text-primary" />
+              <Calendar className="h-3.5 w-3.5 shrink-0 text-primary" />
               {event.date}
             </span>
             {event.time ? (
               <span className="inline-flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5 text-primary" />
+                <Clock className="h-3.5 w-3.5 shrink-0 text-primary" />
                 {event.time}
               </span>
             ) : null}
@@ -358,15 +438,21 @@ export function EventCard({ event }: { event: Event }) {
             {event.title}
           </h3>
 
+          {event.subtitle ? (
+            <p className="mt-0.5 line-clamp-1 text-xs font-semibold text-primary/90">
+              {event.subtitle}
+            </p>
+          ) : null}
+
           <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-muted-foreground sm:text-sm">
             {event.shortDescription}
           </p>
 
-          <div className="mt-auto pt-4 flex items-center justify-between border-t border-border/50 text-xs font-semibold text-primary">
+          <div className="mt-auto pt-4 flex items-center justify-between gap-2 border-t border-border/50 text-xs font-semibold text-primary">
             <span className="inline-flex items-center gap-1 group-hover:translate-x-0.5 transition-transform">
-              View Recap & Details <ArrowRight className="h-3.5 w-3.5" />
+              View Recap &amp; Details <ArrowRight className="h-3.5 w-3.5" />
             </span>
-            {isPortrait ? (
+            {isPortrait && event.image ? (
               <button
                 type="button"
                 onClick={(e) => {
@@ -509,15 +595,15 @@ function EventDetailDialog({
                         </div>
                       ) : null}
 
-                      {/* Poster Container: Larger max-width for clear visibility */}
-                      <div className="relative mx-auto aspect-[921/1536] w-full max-w-[340px] lg:max-w-[380px] overflow-hidden rounded-2xl border border-white/15 bg-black shadow-[0_12px_45px_rgba(0,0,0,0.8)]">
+                      {/* Poster Container */}
+                      <div className="relative mx-auto aspect-[3/4] w-full max-w-[260px] sm:max-w-[320px] lg:max-w-[380px] overflow-hidden rounded-2xl border border-white/15 bg-black shadow-[0_12px_45px_rgba(0,0,0,0.8)]">
                         {event.image ? (
                           <Image
                             src={event.image}
                             alt={event.title}
                             fill
                             priority
-                            sizes="(max-width: 768px) 90vw, 400px"
+                            sizes="(max-width: 768px) 80vw, 400px"
                             className="object-contain"
                           />
                         ) : null}
@@ -535,33 +621,50 @@ function EventDetailDialog({
                       ) : null}
                     </div>
                   </div>
-                ) : (
+                ) : event.image ? (
                   <div className="relative aspect-[16/9] w-full max-h-[320px] overflow-hidden bg-muted/40">
-                    {event.image ? (
-                      <Image
-                        src={event.image}
-                        alt={event.title}
-                        fill
-                        sizes="100vw"
-                        className="object-cover object-center"
-                      />
-                    ) : null}
+                    <Image
+                      src={event.image}
+                      alt={event.title}
+                      fill
+                      sizes="100vw"
+                      className="object-cover object-center"
+                    />
+                  </div>
+                ) : (
+                  <div className="relative flex items-center gap-3 overflow-hidden border-b border-border/60 bg-gradient-to-r from-primary/15 via-card to-purple-500/15 px-5 py-6 sm:px-8">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-primary/30 bg-background/70 text-primary">
+                      <Users className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0 pr-10">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-primary">
+                        {event.category} • {event.mode}
+                      </p>
+                      <p className="truncate text-sm font-semibold text-muted-foreground">
+                        IEEE Student Branch VIT Pune
+                      </p>
+                    </div>
                   </div>
                 )}
 
                 {/* ---------------- RIGHT: BEAUTIFULLY STYLED SIDEBAR ---------------- */}
                 <div
                   className={cn(
-                    "flex flex-col p-6 sm:p-8 md:p-9 space-y-6",
+                    "flex flex-col p-4 sm:p-8 md:p-9 space-y-6",
                     isPortrait ? "md:col-span-7 lg:col-span-7" : ""
                   )}
                 >
                   {/* Category & Status Badges */}
                   <div>
-                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-primary">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-bold uppercase tracking-widest text-primary">
                       <span>{event.category}</span>
                       <span className="text-muted-foreground/60">•</span>
                       <span className="text-emerald-400">{event.mode}</span>
+                      {event.badge ? (
+                        <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-primary">
+                          {event.badge}
+                        </span>
+                      ) : null}
                     </div>
 
                     <h2 className="mt-1.5 text-2xl font-black uppercase tracking-tight text-foreground sm:text-3xl lg:text-4xl">
@@ -661,6 +764,26 @@ function EventDetailDialog({
                     </div>
                   ) : null}
 
+                  {/* Highlights */}
+                  {event.highlights?.length ? (
+                    <div className="space-y-3">
+                      <h4 className="text-xs font-bold uppercase tracking-widest text-primary">
+                        Highlights
+                      </h4>
+                      <ul className="grid gap-2 sm:grid-cols-2">
+                        {event.highlights.map((item) => (
+                          <li
+                            key={item}
+                            className="flex items-start gap-2 rounded-xl border border-border/70 bg-card/60 p-3 text-xs font-medium text-foreground/90"
+                          >
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
+                            <span className="leading-snug">{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+
                   {/* Event Schedule Timeline */}
                   {event.schedule?.length ? (
                     <div className="space-y-4">
@@ -734,38 +857,16 @@ function EventDetailDialog({
 
                   {/* Bottom Register CTA */}
                   {event.ctas?.length ? (
-                    <div className="sticky bottom-0 -mx-6 -mb-6 mt-6 border-t border-border/70 bg-card/95 p-4 backdrop-blur-md sm:-mx-8 sm:-mb-8 md:-mx-9 md:-mb-9">
+                    <div className="sticky bottom-0 -mx-4 -mb-4 mt-6 border-t border-border/70 bg-card/95 p-4 backdrop-blur-md sm:-mx-8 sm:-mb-8 md:-mx-9 md:-mb-9">
                       <div className="flex flex-wrap items-center justify-end gap-3">
-                        {event.ctas.map((cta) => {
-                          const Icon = cta.icon;
-                          return (
-                            <a
-                              key={cta.label}
-                              href={cta.href}
-                              target={
-                                cta.href.startsWith("http") ? "_blank" : undefined
-                              }
-                              rel={
-                                cta.href.startsWith("http")
-                                  ? "noreferrer"
-                                  : undefined
-                              }
-                              className={cn(
-                                buttonVariants({
-                                  variant:
-                                    cta.variant === "secondary"
-                                      ? "outline"
-                                      : "default",
-                                  size: "lg",
-                                }),
-                                "w-full sm:w-auto font-bold shadow-[0_0_20px_rgba(0,217,255,0.3)] transition-all hover:shadow-[0_0_30px_rgba(0,217,255,0.45)]"
-                              )}
-                            >
-                              <Icon className="mr-2 h-4 w-4" />
-                              {cta.label}
-                            </a>
-                          );
-                        })}
+                        {event.ctas.map((cta) => (
+                          <EventCtaButton
+                            key={cta.label}
+                            cta={cta}
+                            size="lg"
+                            className="w-full sm:w-auto gap-2 font-bold shadow-[0_0_20px_rgba(0,217,255,0.3)] transition-all hover:shadow-[0_0_30px_rgba(0,217,255,0.45)]"
+                          />
+                        ))}
                       </div>
                     </div>
                   ) : null}
