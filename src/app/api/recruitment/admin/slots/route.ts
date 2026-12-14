@@ -15,6 +15,7 @@ export async function GET() {
       return NextResponse.json({ success: false, message: "Forbidden: Admin access required" }, { status: 403 });
     }
 
+    await connectDB();
     const slots = await Slot.find({}).sort({ dateTime: 1 }).lean();
     return NextResponse.json({ success: true, slots });
   } catch (error: any) {
@@ -31,6 +32,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "Forbidden: Admin access required" }, { status: 403 });
     }
 
+    await connectDB();
     const body = await request.json();
 
     // 1. Check for Reset command
@@ -207,6 +209,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, message: "Forbidden: Admin access required" }, { status: 403 });
     }
 
+    await connectDB();
     const body = await request.json();
     const { id, isActive, maxStudents } = body;
 
@@ -245,6 +248,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: false, message: "Slot ID is required" }, { status: 400 });
     }
 
+    await connectDB();
     const deletedSlot = await Slot.findByIdAndDelete(id);
     if (!deletedSlot) {
       return NextResponse.json({ success: false, message: "Slot not found" }, { status: 404 });

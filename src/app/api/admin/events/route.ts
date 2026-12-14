@@ -22,6 +22,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "Title, description, and date are required" }, { status: 400 });
     }
 
+    await connectDB();
     const newEvent = new Event({
       title,
       description,
@@ -61,6 +62,7 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, message: "ID, title, description, and date are required" }, { status: 400 });
     }
 
+    await connectDB();
     const updatedEvent = await Event.findByIdAndUpdate(
       id,
       {
@@ -106,6 +108,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: false, message: "Event ID is required" }, { status: 400 });
     }
 
+    await connectDB();
     const deletedEvent = await Event.findByIdAndDelete(id);
 
     if (!deletedEvent) {

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import connectDB from "@/lib/db";
 import { SystemConfig } from "@/models/SystemConfig";
 import { getAdminSessionUser } from "@/lib/session";
 
@@ -14,6 +15,7 @@ export async function GET() {
       );
     }
 
+    await connectDB();
     const configs = await SystemConfig.find({});
     return NextResponse.json({ success: true, configs });
   } catch (error: unknown) {
@@ -45,6 +47,7 @@ export async function POST(request: Request) {
       );
     }
 
+    await connectDB();
     await SystemConfig.findOneAndUpdate({ key }, { value }, { upsert: true, new: true });
 
     return NextResponse.json({

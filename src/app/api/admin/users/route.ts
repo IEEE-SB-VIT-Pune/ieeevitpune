@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import connectDB from "@/lib/db";
 import { User } from "@/models/User";
 import { getAdminSessionUser } from "@/lib/session";
 
@@ -12,6 +13,7 @@ export async function GET() {
       );
     }
 
+    await connectDB();
     const users = await User.find({}, { name: 1, email: 1, role: 1, status: 1, createdAt: 1 }).sort({
       createdAt: -1,
     });
