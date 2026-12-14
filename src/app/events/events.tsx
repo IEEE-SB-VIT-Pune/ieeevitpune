@@ -156,57 +156,6 @@ export const UPCOMING_EVENTS = [
 
 export const PREVIOUS_EVENTS = [
   {
-    id: "execom-interviews-2026-2027",
-    title: "Execom Interviews 2026-2027",
-    subtitle: "Executive Committee Recruitment & Multi-Domain Panel Interviews",
-    category: "Recruitment",
-    badge: "Completed Recruitment",
-    date: "Tenure 2026–2027",
-    time: "Multi-Domain Panels",
-    venue: "VIT Pune",
-    mode: "HYBRID",
-    posterOrientation: "landscape",
-    highlights: [
-      "Multi-domain panels spanning Web, AI/ML, App Dev, Coding, Research & Operations",
-      "Hands-on technical discussions, portfolio reviews & leadership evaluations",
-      "Inducted the Executive Committee for Tenure 2026–2027 at VIT Pune",
-      "Engaged passionate applicants from across engineering branches",
-    ],
-    shortDescription:
-      "Multi-domain Executive Committee recruitment and panel interviews at VIT Pune to induct the IEEE Student Branch leadership and domain teams for Tenure 2026–2027.",
-    description: (
-      <div className="space-y-5">
-        <section className="space-y-3">
-          <h3>About Execom Interviews 2026–2027</h3>
-          <p>
-            The <strong>Execom Interviews 2026–2027</strong> marked the annual
-            induction drive for the Executive Committee of{" "}
-            <strong>IEEE Student Branch VIT Pune</strong>.
-          </p>
-          <p>
-            Candidates applied across technical and non-technical domains and
-            participated in structured panel interviews evaluating technical
-            depth, problem-solving, creativity, and collaborative spirit.
-          </p>
-        </section>
-
-        <section className="space-y-3">
-          <h3>Domains Evaluated</h3>
-          <ul>
-            <li>
-              <strong>Technical Domains:</strong> Web Development, AI/ML, App
-              Development, Competitive Coding, and Research.
-            </li>
-            <li>
-              <strong>Non-Technical &amp; Operations:</strong> Curation, Design
-              &amp; Media, Public Relations, Sponsorship, and Event Management.
-            </li>
-          </ul>
-        </section>
-      </div>
-    ),
-  },
-  {
     id: "ieee-day-2026",
     title: "IEEE DAY 2026",
     subtitle: "TECH PE CHARCHA with Love Babbar",
@@ -379,6 +328,57 @@ export const PREVIOUS_EVENTS = [
             <br />
             +91 9529604447
           </p>
+        </section>
+      </div>
+    ),
+  },
+  {
+    id: "execom-interviews-2026-2027",
+    title: "Execom Interviews 2026-2027",
+    subtitle: "Executive Committee Recruitment & Multi-Domain Panel Interviews",
+    category: "Recruitment",
+    badge: "Completed Recruitment",
+    date: "Tenure 2026–2027",
+    time: "Multi-Domain Panels",
+    venue: "VIT Pune",
+    mode: "HYBRID",
+    posterOrientation: "landscape",
+    highlights: [
+      "Multi-domain panels spanning Web, AI/ML, App Dev, Coding, Research & Operations",
+      "Hands-on technical discussions, portfolio reviews & leadership evaluations",
+      "Inducted the Executive Committee for Tenure 2026–2027 at VIT Pune",
+      "Engaged passionate applicants from across engineering branches",
+    ],
+    shortDescription:
+      "Multi-domain Executive Committee recruitment and panel interviews at VIT Pune to induct the IEEE Student Branch leadership and domain teams for Tenure 2026–2027.",
+    description: (
+      <div className="space-y-5">
+        <section className="space-y-3">
+          <h3>About Execom Interviews 2026–2027</h3>
+          <p>
+            The <strong>Execom Interviews 2026–2027</strong> marked the annual
+            induction drive for the Executive Committee of{" "}
+            <strong>IEEE Student Branch VIT Pune</strong>.
+          </p>
+          <p>
+            Candidates applied across technical and non-technical domains and
+            participated in structured panel interviews evaluating technical
+            depth, problem-solving, creativity, and collaborative spirit.
+          </p>
+        </section>
+
+        <section className="space-y-3">
+          <h3>Domains Evaluated</h3>
+          <ul>
+            <li>
+              <strong>Technical Domains:</strong> Web Development, AI/ML, App
+              Development, Competitive Coding, and Research.
+            </li>
+            <li>
+              <strong>Non-Technical &amp; Operations:</strong> Curation, Design
+              &amp; Media, Public Relations, Sponsorship, and Event Management.
+            </li>
+          </ul>
         </section>
       </div>
     ),
