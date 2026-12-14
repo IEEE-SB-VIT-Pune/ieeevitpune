@@ -63,6 +63,10 @@ let oAuthSheets: any = null;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let sheets: any = null;
 
+function isValidPemPrivateKey(key: string): boolean {
+  return key.includes("-----BEGIN") && key.includes("PRIVATE KEY-----");
+}
+
 function parseServiceAccountCredentials(): { email: string; key: string } | null {
   const rawJsonEnv = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
   if (rawJsonEnv) {
@@ -82,9 +86,16 @@ function parseServiceAccountCredentials(): { email: string; key: string } | null
       }
 
       if (parsed.client_email && parsed.private_key) {
+        const normalizedKey = parsed.private_key.replace(/\\n/g, "\n");
+        if (!isValidPemPrivateKey(normalizedKey)) {
+          console.warn(
+            '⚠️ [Google Sheets] Service Account private_key in GOOGLE_SERVICE_ACCOUNT_JSON is not a valid PEM key (expected "-----BEGIN PRIVATE KEY-----..."). Falling back to Webhook/OAuth2 if configured.'
+          );
+          return null;
+        }
         return {
           email: parsed.client_email.trim(),
-          key: parsed.private_key.replace(/\\n/g, "\n"),
+          key: normalizedKey,
         };
       }
     } catch (err: unknown) {
@@ -96,9 +107,16 @@ function parseServiceAccountCredentials(): { email: string; key: string } | null
   const email = cleanEnvVar(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL);
   const rawKey = cleanEnvVar(process.env.GOOGLE_PRIVATE_KEY);
   if (email && rawKey) {
+    const normalizedKey = rawKey.replace(/\\n/g, "\n");
+    if (!isValidPemPrivateKey(normalizedKey)) {
+      console.warn(
+        '⚠️ [Google Sheets] GOOGLE_PRIVATE_KEY is not a valid PEM private key (expected "-----BEGIN PRIVATE KEY-----..."). Make sure you copied "private_key" (not "private_key_id") from your Service Account JSON. Falling back to Webhook/OAuth2 if configured.'
+      );
+      return null;
+    }
     return {
       email,
-      key: rawKey.replace(/\\n/g, "\n"),
+      key: normalizedKey,
     };
   }
 
