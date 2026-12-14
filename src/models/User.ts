@@ -72,6 +72,10 @@ const UserSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    hasSubmittedOpex: {
+      type: Boolean,
+      default: false,
+    },
     // Password reset fields
     resetPasswordOtp: {
       type: String,

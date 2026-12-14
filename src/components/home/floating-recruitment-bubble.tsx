@@ -4,9 +4,12 @@ import { useState, useEffect } from "react";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { Sparkles, ArrowRight, X } from "lucide-react";
+import { DEFAULT_OPEX_SETTINGS } from "@/lib/recruitment-config";
 
 export default function FloatingRecruitmentBubble() {
-  const [isLive, setIsLive] = useState<boolean>(true); // Default to visible for interactive UX
+  const [isLive, setIsLive] = useState<boolean>(false);
+  const [title, setTitle] = useState<string>(DEFAULT_OPEX_SETTINGS.bubbleTitle);
+  const [subtitle, setSubtitle] = useState<string>(DEFAULT_OPEX_SETTINGS.bubbleSubtitle);
   const [dismissed, setDismissed] = useState<boolean>(false);
 
   useEffect(() => {
@@ -14,13 +17,22 @@ export default function FloatingRecruitmentBubble() {
       try {
         const res = await fetch("/api/recruitment/config");
         const data = await res.json();
-        if (data.success && data.config) {
-          const formLive = data.config.interviewForm?.isCurrentlyLive;
-          const bookingLive = data.config.slotBooking?.isCurrentlyLive;
-          setIsLive(Boolean(formLive || bookingLive));
+        const cfg = data?.data;
+        if (data.success && cfg) {
+          const opex = cfg.opexSettings || DEFAULT_OPEX_SETTINGS;
+          const formLive = cfg.interviewForm?.isCurrentlyLive;
+          const bookingLive = cfg.slotBooking?.isCurrentlyLive;
+          const shouldShow =
+            Boolean(opex.recruitmentPortalEnabled) &&
+            Boolean(opex.showFloatingBubble) &&
+            Boolean(formLive || bookingLive);
+
+          setIsLive(shouldShow);
+          if (opex.bubbleTitle) setTitle(opex.bubbleTitle);
+          if (opex.bubbleSubtitle) setSubtitle(opex.bubbleSubtitle);
         }
-      } catch (err) {
-        // Keep default true if network check is pending
+      } catch {
+        setIsLive(false);
       }
     }
     checkRecruitmentStatus();
@@ -58,11 +70,11 @@ export default function FloatingRecruitmentBubble() {
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs sm:text-sm font-bold text-emerald-400 tracking-wide uppercase flex items-center gap-1">
                     <Sparkles className="w-3.5 h-3.5 text-emerald-400 animate-spin-slow" />
-                    Recruitment Live!
+                    {title}
                   </span>
                 </div>
                 <span className="text-[11px] sm:text-xs text-muted-foreground font-medium line-clamp-1">
-                  Execom 2026-2027 Applications Open
+                  {subtitle}
                 </span>
               </div>
 

@@ -3,6 +3,7 @@ import connectDB from "@/lib/db";
 import { User } from "@/models/User";
 import { Slot } from "@/models/Slot";
 import { Interview } from "@/models/Interview";
+import { OpexApplication } from "@/models/OpexApplication";
 import { getAdminSessionUser } from "@/lib/session";
 import { logBookingToGoogleSheet } from "@/lib/google";
 
@@ -101,7 +102,7 @@ export async function POST(request: Request) {
         cutoffDate = new Date(body.cutoffTimeIso);
       } else {
         cutoffDate = new Date();
-        cutoffDate.setHours(15, 0, 0, 0); // 1:00 PM today
+        cutoffDate.setHours(13, 0, 0, 0); // 1:00 PM today
       }
 
       let updatedCount = 0;
@@ -230,10 +231,24 @@ export async function POST(request: Request) {
         });
       });
 
-      // Find all pending candidate applications (ONLY candidates who submitted the recruitment form)
-      const allInterviews = await Interview.find({}).sort({ createdAt: 1 }).lean();
+      // Find all pending candidate applications (OPEX first, plus any legacy interviews)
+      const [allOpex, allInterviews] = await Promise.all([
+        OpexApplication.find({}).sort({ createdAt: 1 }).lean(),
+        Interview.find({}).sort({ createdAt: 1 }).lean(),
+      ]);
 
       const pendingCandidatesMap = new Map<string, { email: string; name: string; id: any }>();
+
+      allOpex.forEach((app: any) => {
+        const email = app.collegeEmail ? app.collegeEmail.toLowerCase().trim() : "";
+        if (email && !bookedEmails.has(email) && !pendingCandidatesMap.has(email)) {
+          pendingCandidatesMap.set(email, {
+            email,
+            name: app.fullName || email.split("@")[0],
+            id: app.userId || app._id,
+          });
+        }
+      });
 
       allInterviews.forEach((inv: any) => {
         const email = inv.email ? inv.email.toLowerCase().trim() : "";
@@ -336,12 +351,15 @@ export async function POST(request: Request) {
       }, { status: 400 });
     }
 
-    // Find candidate details
-    const candidate = await Interview.findOne({ email });
+    // Find candidate details (OPEX or legacy Execom)
+    const opexApp = await OpexApplication.findOne({ collegeEmail: email }).lean();
+    const candidate = opexApp ? null : await Interview.findOne({ email }).lean();
     const userObj = await User.findOne({ email });
 
-    const studentName = userObj?.name || candidate?.fullname || email.split("@")[0];
-    const studentId = userObj?._id || candidate?.userId || candidate?._id;
+    const studentName =
+      userObj?.name || (opexApp as any)?.fullName || (candidate as any)?.fullname || email.split("@")[0];
+    const studentId =
+      userObj?._id || (opexApp as any)?.userId || (opexApp as any)?._id || (candidate as any)?.userId || (candidate as any)?._id;
 
     if (!studentId) {
       return NextResponse.json({
@@ -381,15 +399,27 @@ export async function POST(request: Request) {
 
     // Optional Google Sync
     try {
-      if (candidate) {
+      const sheetCandidate = opexApp
+        ? {
+            fullname: (opexApp as any).fullName,
+            email: (opexApp as any).collegeEmail,
+            phone_number: (opexApp as any).contactNumber,
+            branch: (opexApp as any).branch || (opexApp as any).branchAndDivision || "",
+            domain: (opexApp as any).domains || [],
+          }
+        : candidate
+        ? {
+            fullname: (candidate as any).fullname,
+            email: (candidate as any).email,
+            phone_number: (candidate as any).phone_number,
+            branch: (candidate as any).branch,
+            domain: (candidate as any).domain || [],
+          }
+        : null;
+
+      if (sheetCandidate) {
         await logBookingToGoogleSheet(
-          {
-            fullname: candidate.fullname,
-            email: candidate.email,
-            phone_number: candidate.phone_number,
-            branch: candidate.branch,
-            domain: candidate.domain,
-          },
+          sheetCandidate,
           targetSlot,
           assignedPanel
         );

@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { Interview } from "@/models/Interview";
+import { OpexApplication } from "@/models/OpexApplication";
 import { getAdminSessionUser } from "@/lib/session";
 import connectDB from "@/lib/db";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const admin = await getAdminSessionUser();
     if (!admin) {
@@ -14,11 +15,26 @@ export async function GET() {
     }
 
     await connectDB();
-    const applicants = await Interview.find({}).sort({ createdAt: -1 }).lean();
+
+    const { searchParams } = new URL(request.url);
+    const collection = searchParams.get("collection") || "opex";
+
+    if (collection === "execom") {
+      const applicants = await Interview.find({}).sort({ createdAt: -1 }).lean();
+      return NextResponse.json({
+        success: true,
+        collection: "execom",
+        count: applicants.length,
+        data: applicants,
+      });
+    }
+
+    const opexApplicants = await OpexApplication.find({}).sort({ createdAt: -1 }).lean();
     return NextResponse.json({
       success: true,
-      count: applicants.length,
-      data: applicants,
+      collection: "opex",
+      count: opexApplicants.length,
+      data: opexApplicants,
     });
   } catch (error: unknown) {
     console.error("GET /api/recruitment/admin/applicants error:", error);

@@ -31,6 +31,7 @@ const Navbar = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [recruitmentLive, setRecruitmentLive] = useState(false);
+  const [showRecruitmentLink, setShowRecruitmentLink] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
@@ -58,11 +59,12 @@ const Navbar = () => {
         if (data.success && data.data) {
           const formLive = data.data.interviewForm?.isCurrentlyLive;
           const bookingLive = data.data.slotBooking?.isCurrentlyLive;
-          setRecruitmentLive(Boolean(formLive || bookingLive));
-        } else if (data.success && data.config) {
-          const formLive = data.config.interviewForm?.isCurrentlyLive;
-          const bookingLive = data.config.slotBooking?.isCurrentlyLive;
-          setRecruitmentLive(Boolean(formLive || bookingLive));
+          const opex = data.data.opexSettings;
+          const live = Boolean(formLive || bookingLive);
+          setRecruitmentLive(live);
+          setShowRecruitmentLink(
+            Boolean(opex ? opex.recruitmentPortalEnabled && opex.showNavbarLink && live : live)
+          );
         }
       } catch {
         // Fail silently
@@ -72,6 +74,9 @@ const Navbar = () => {
   }, [pathname]);
 
   const navLinks = [...baseLinks];
+  if (showRecruitmentLink) {
+    navLinks.push({ label: "Recruitment", path: "/recruitment" });
+  }
   if (user) {
     if (user.role === "ADMIN") {
       navLinks.push({ label: "CMS Admin", path: "/dashboard" });

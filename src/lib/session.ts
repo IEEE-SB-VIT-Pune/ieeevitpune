@@ -12,6 +12,7 @@ export type SessionUser = {
   avatar?: string;
   isEmailVerified?: boolean;
   hasSubmittedInterview?: boolean;
+  hasSubmittedOpex?: boolean;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   doc: any;
 }
@@ -51,6 +52,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     avatar: user.avatar,
     isEmailVerified: user.isEmailVerified,
     hasSubmittedInterview: user.hasSubmittedInterview,
+    hasSubmittedOpex: user.hasSubmittedOpex,
     doc: user,
   };
 }

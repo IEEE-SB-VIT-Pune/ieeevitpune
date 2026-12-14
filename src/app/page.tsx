@@ -1,10 +1,10 @@
 "use client";
-
 import FlexCarousel from "@/components/ui/FlexCarousel";
+import Link from "next/link";
 import Image from "next/image";
 import { GradientCard } from "@/components/ui/gradient-card";
+import FloatingRecruitmentBubble from "@/components/home/floating-recruitment-bubble";
 import TenureRoadmap from "@/components/home/tenure-roadmap";
-import { motion } from "framer-motion";
 
 import ieeeLogo from "@/assets/images/footer/IEEE_logo2.png";
 
@@ -26,6 +26,34 @@ import web3 from "@/assets/images/gallery/Web3.jpg";
 import pythonWorkshop from "@/assets/images/gallery/PythonWS.jpg";
 import socialVisit from "@/assets/images/gallery/Social_Visit.jpeg";
 import researchSession from "@/assets/images/gallery/Research_Session.jpeg";
+
+// const domains = [
+//   {
+//     title: "AI - ML",
+//     description:
+//       "IEEE is absolutely aware of the rising significance of AI. Owing to its numerous applications, the club has even uploaded its own YouTube playlists of various AI based mini projects. In a recent workshop based on Neural Networks, the attendees were also taught to build a traffic recognition system right from scratch.",
+//   },
+//   {
+//     title: "Web Dev",
+//     description:
+//       "IEEE VIT SB Pune actively indulges in one of the most lucrative and fast-growing technologies - web development. Few of our previous triumphs on this domain include the JavaScript workshop and Avenir - the frontend web dev competition, to name a few. The club also has its own team of web experts who undertake various industrial web dev projects.",
+//   },
+//   {
+//     title: "App Dev",
+//     description:
+//       "Wanna engage well with your audience? Apps are one of the best ways to keep your audience engaged and committed. We also have our own master app dev team who are all-set to launch our very own app. Some of our previous exemplars in this field include a project on developing a Stock Inventory management app for APMC.",
+//   },
+//   {
+//     title: "Coding Club",
+//     description:
+//       "One of our blockbusters, the coding club consists of all the enthusiastic programming geeks. The like-minded peeps meet twice a week in sessions organized exclusively for IEEE members. The instructors focus on helping you ace high profile questions solved from sites like Leetcode & Codeforces, along with various fun activities and competitions.",
+//   },
+//   {
+//     title: "Research",
+//     description:
+//       "When tasked with finding a solution to a problem, research helps identify, assess, and collate. In universities, the research component allows for a more comprehensive educational experience. Our Research team is dedicated to keep you updated with the latest developments in the R&D sector of the technical domain in every possible way.",
+//   },
+// ];
 
 const galleryItems = [
   { src: ieeeDay, label: "IEEE Day 2025" },
@@ -76,97 +104,75 @@ const domains = [
 export default function Home() {
   return (
     <div>
-      {/* Hero */}
-      <section className="relative min-h-[70vh] md:min-h-[78vh] flex items-center py-16 md:py-24 overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none">
-          <div className="absolute top-1/4 left-1/4 h-72 w-72 md:h-96 md:w-96 rounded-full bg-primary/15 blur-[100px]" />
-          <div className="absolute bottom-1/4 right-1/4 h-64 w-64 md:h-80 md:w-80 rounded-full bg-secondary/10 blur-[100px]" />
+      {/* Floating Action Bubble for Recruitment */}
+      <FloatingRecruitmentBubble />
+
+      {/* Hero Section */}
+      <section className="relative py-24 md:py-32 overflow-hidden">
+        <div className="absolute inset-0">
+          <div className="absolute top-1/4 left-1/4 h-96 w-96 rounded-full bg-primary/10 blur-[100px]" />
+          <div className="absolute bottom-1/4 right-1/4 h-96 w-96 rounded-full bg-accent/10 blur-[100px]" />
+          <div className="absolute top-1/2 right-1/4 h-80 w-80 rounded-full blur-[100px]" style={{ background: 'rgba(168, 85, 247, 0.05)' }} />
+          <div className="absolute bottom-1/3 left-1/3 h-72 w-72 rounded-full blur-[100px]" style={{ background: 'rgba(34, 197, 94, 0.04)' }} />
+          <div className="absolute top-1/3 right-1/3 h-64 w-64 rounded-full blur-[100px]" style={{ background: 'rgba(59, 130, 246, 0.06)' }} />
         </div>
 
         <div className="container mx-auto px-4 relative z-10">
-          <div className="text-center space-y-5 md:space-y-7 max-w-3xl mx-auto">
-            <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55 }}
-              className="mx-auto h-16 w-16 md:h-20 md:w-20 rounded-2xl bg-card/70 border border-border/60 p-2 shadow-lg"
-            >
-              <Image
-                src={ieeeLogo}
-                alt="IEEE Student Branch VIT Pune"
-                width={80}
-                height={80}
-                className="h-full w-full object-contain"
-                priority
-              />
-            </motion.div>
-
-            <motion.h1
-              initial={{ opacity: 0, y: 18 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, delay: 0.05 }}
-              className="text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight"
-            >
-              <span className="text-primary">IEEE</span>{" "}
+          <div className="text-center space-y-6 max-w-3xl mx-auto">
+            <h1 className="text-4xl md:text-6xl font-bold tracking-tight">
+              <span className="glow-text" style={{ color: '#004dcc' }}>IEEE</span>{" "}
               <span className="text-foreground">SB VIT Pune</span>
-            </motion.h1>
+            </h1>
 
-            <motion.p
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, delay: 0.12 }}
-              className="text-sm sm:text-base md:text-lg font-semibold text-muted-foreground px-2"
-            >
+            <p className="text-base md:text-lg font-semibold aurora-text">
               Institute of Electrical and Electronics Engineers
-            </motion.p>
-
-            <motion.p
-              initial={{ opacity: 0, y: 14 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.55, delay: 0.18 }}
-              className="text-base md:text-xl text-foreground/80 leading-relaxed max-w-xl mx-auto"
-            >
-              Advancing technology for the benefit of humanity.
-            </motion.p>
+            </p>
+            <p className="text-lg md:text-xl text-muted-foreground leading-relaxed">
+              Advancing Technology towards Humanity
+            </p>
           </div>
         </div>
       </section>
 
+      {/* Tenure Roadmap & Process Flow Section */}
       <TenureRoadmap />
 
       {/* About IEEE */}
-      <section className="py-14 md:py-20 border-t border-border/50">
+      <section className="py-20 border-t border-border/50">
         <div className="container mx-auto px-4">
-          <div className="text-center mb-8 md:mb-12">
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-3">
+          <div className="text-center mb-12">
+            <h2 className="text-3xl md:text-4xl font-bold mb-3">
               Why <span className="text-primary">IEEE</span>
             </h2>
-            <p className="text-sm md:text-base text-muted-foreground max-w-2xl mx-auto px-2">
+            <p className="text-muted-foreground max-w-2xl mx-auto">
               Learn about the global organization and our student branch at VIT Pune.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
-            <div className="p-5 md:p-6 rounded-2xl border border-border/70 bg-card/60 space-y-4 transition-transform hover:-translate-y-0.5">
-              <h3 className="text-lg md:text-xl font-semibold text-foreground">
-                Institute of Electrical and Electronics Engineers
-              </h3>
-              <p className="text-sm md:text-base text-muted-foreground leading-relaxed">
-                IEEE is the world&apos;s largest technical professional organization, dedicated to advancing technology for the benefit of humanity. It develops global industry standards, publishes research, and hosts conferences worldwide.
+          <div className="grid lg:grid-cols-2 gap-6">
+            <div className="p-6 rounded-2xl border-4 border-stone-300 bg-card/50 space-y-4 hover:scale-105 transition-all">
+              <div>
+                <h3 className="text-xl font-semibold aurora-text mb-4">
+                  Institute Of Electrical and Electronics Engineers
+                </h3>
+              </div>
+              <p className="text-muted-foreground leading-relaxed">
+                IEEE is the world's largest technical professional organization, dedicated to advancing technology for the benefit of humanity. Founded in 1963, it has over 396,000 members in 160 countries. It develops global industry standards (e.g., IEEE 802.11 for Wi-Fi), publishes research, and hosts conferences.
               </p>
               <div className="flex justify-end">
-                <Image src={ieeeLogo} alt="IEEE logo" width={72} height={72} className="h-14 w-14 md:h-16 md:w-16 object-contain opacity-90" />
+                <Image src={ieeeLogo} alt="IEEE logo" width={100} height={100} className="h-20 w-20 object-contain" />
               </div>
             </div>
-            <div className="p-5 md:p-6 rounded-2xl border border-border/70 bg-card/60 space-y-4 transition-transform hover:-translate-y-0.5">
-              <h3 className="text-lg md:text-xl font-semibold text-foreground">
-                VIT Pune IEEE Student Branch
-              </h3>
-              <p className="text-sm md:text-base text-muted-foreground leading-relaxed">
-                IEEE Student Branch VIT Pune is the first IEEE division on campus and one of the college&apos;s oldest clubs, celebrating 27 years of legacy in 2026. We bring deep experience, a large community, and a strong track record of impact.
+            <div className="p-6 rounded-2xl border-4 border-stone-300 bg-card/50 space-y-4 hover:scale-105 transition-all">
+              <div>
+                <h3 className="text-xl font-semibold aurora-text mb-15">VIT Pune IEEE Student Branch</h3>
+              </div>
+              <p className="text-muted-foreground leading-relaxed">
+                IEEE Student Branch VIT Pune is the first IEEE division on campus and one of the college's oldest clubs, celebrating 27 years of legacy in 2026. As the original student branch, we bring deep experience, a large community, and a strong track record of impact.
               </p>
+
               <div className="flex justify-end">
-                <Image src={ieeeLogo} alt="IEEE Student Branch" width={72} height={72} className="h-14 w-14 md:h-16 md:w-16 object-contain opacity-90" />
+                <Image src={ieeeLogo} alt="Tech animation" width={100} height={100} className="h-20 w-20 object-contain" />
               </div>
             </div>
           </div>
@@ -174,18 +180,18 @@ export default function Home() {
       </section>
 
       {/* Domains */}
-      <section className="py-14 md:py-20 border-t border-border/50">
+      <section className="py-20 border-t border-border/50">
         <div className="container mx-auto px-4">
-          <div className="text-center mb-8 md:mb-12">
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-3">
+          <div className="text-center mb-12">
+            <h2 className="text-3xl md:text-4xl font-bold mb-3">
               Our <span className="text-primary">Domains</span>
             </h2>
-            <p className="text-sm md:text-base text-muted-foreground max-w-2xl mx-auto">
-              A few of the technical areas we actively explore and build in.
+            <p className="text-muted-foreground max-w-2xl mx-auto">
+              Just to name a few..... we're not limited by these :)
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
+          <div className="grid md:grid-cols-2 gap-6">
             {domains.map((domain) => (
               <GradientCard
                 key={domain.title}
@@ -200,29 +206,31 @@ export default function Home() {
       </section>
 
       {/* Gallery */}
-      <section className="py-14 md:py-20 border-t border-border/50">
+      <section className="py-20 border-t border-border/50">
         <div className="container mx-auto px-4">
-          <div className="text-center mb-8 md:mb-12">
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold mb-3">Gallery</h2>
-            <p className="text-sm md:text-base text-muted-foreground max-w-2xl mx-auto">
+          <div className="text-center mb-12">
+            <h2 className="text-3xl md:text-4xl font-bold mb-3">
+              Gallery
+            </h2>
+            <p className="text-muted-foreground max-w-2xl mx-auto">
               Moments from our workshops, talks, and community events.
             </p>
           </div>
-          <div className="h-[280px] sm:h-[360px] md:h-[420px] -mx-2 sm:mx-0">
-            <FlexCarousel
-              items={galleryItems.map((item) => ({
-                src: item.src.src,
-                alt: item.label,
-                title: item.label,
-              }))}
-              preset="liquid"
-              intro="rise"
-              cardHeight={0.8}
-              gap={12}
-              radius={18}
-              captions={true}
-              focusOnClick={true}
-            />
+            <div className="h-[420px]">
+          <FlexCarousel
+            items={galleryItems.map((item) => ({
+              src: item.src.src,
+              alt: item.label,
+              title: item.label,
+            }))}
+            preset="liquid"
+            intro="rise"
+            cardHeight={0.8}
+            gap={12}
+            radius={18}
+            captions={true}
+            focusOnClick={true}
+          />
           </div>
         </div>
       </section>
