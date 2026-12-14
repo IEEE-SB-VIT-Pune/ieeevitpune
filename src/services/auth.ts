@@ -10,6 +10,7 @@ export interface UserProfile {
   updatedAt?: string;
   isEmailVerified?: boolean;
   hasSubmittedInterview?: boolean;
+  hasSubmittedOpex?: boolean;
 }
 
 export interface AuthResponse {

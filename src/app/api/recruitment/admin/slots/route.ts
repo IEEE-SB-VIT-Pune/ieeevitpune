@@ -1,24 +1,10 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import connectDB from "@/lib/db";
-import { User } from "@/models/User";
 import { Slot } from "@/models/Slot";
-import { verifyJWT } from "@/lib/jwt";
+import { getAdminSessionUser } from "@/lib/session";
 
 async function verifyAdmin() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get("token")?.value;
-  if (!token) return null;
-
-  const payload = await verifyJWT(token);
-  if (!payload || !payload.id) return null;
-
-  await connectDB();
-  const user = await User.findById(payload.id);
-  if (!user || user.status !== "ACTIVE" || user.role !== "ADMIN") {
-    return null;
-  }
-  return user;
+  return getAdminSessionUser();
 }
 
 // GET all slots for admin review
@@ -29,6 +15,7 @@ export async function GET() {
       return NextResponse.json({ success: false, message: "Forbidden: Admin access required" }, { status: 403 });
     }
 
+    await connectDB();
     const slots = await Slot.find({}).sort({ dateTime: 1 }).lean();
     return NextResponse.json({ success: true, slots });
   } catch (error: any) {
@@ -45,6 +32,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "Forbidden: Admin access required" }, { status: 403 });
     }
 
+    await connectDB();
     const body = await request.json();
 
     // 1. Check for Reset command
@@ -221,6 +209,7 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ success: false, message: "Forbidden: Admin access required" }, { status: 403 });
     }
 
+    await connectDB();
     const body = await request.json();
     const { id, isActive, maxStudents } = body;
 
@@ -259,6 +248,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: false, message: "Slot ID is required" }, { status: 400 });
     }
 
+    await connectDB();
     const deletedSlot = await Slot.findByIdAndDelete(id);
     if (!deletedSlot) {
       return NextResponse.json({ success: false, message: "Slot not found" }, { status: 404 });

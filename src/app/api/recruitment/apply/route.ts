@@ -1,130 +1,281 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { z } from "zod";
 import connectDB from "@/lib/db";
-import { User } from "@/models/User";
-import { Interview } from "@/models/Interview";
-import { verifyJWT } from "@/lib/jwt";
-import { logResponseToGoogleSheet, checkGoogleTokenStatus } from "@/lib/google";
+import { OpexApplication } from "@/models/OpexApplication";
 import { SystemConfig } from "@/models/SystemConfig";
+import { getSessionUser } from "@/lib/session";
+import { appendOpexToGoogleSheet, checkGoogleTokenStatus } from "@/lib/google";
+import {
+  DEFAULT_SCHEDULE_WINDOW,
+  computeWindowIsLive,
+  mergeOpexSettings,
+  type ScheduleWindowConfig,
+} from "@/lib/recruitment-config";
 
-const recruitmentFormSchema = z.object({
-  fullname: z.string().min(1, "Name is required").trim(),
-  phone_number: z.string().min(10, "WhatsApp number must be at least 10 digits").trim(),
-  branch: z.string().min(1, "Branch selection is required"),
-  whyPart: z.string().min(1, "Motivation field is required").trim(),
-  domain: z.array(z.string()).min(1, "Select at least one domain preference"),
-  whyWork: z.string().min(1, "Required field").trim(),
-  skills: z.string().min(1, "Skills lists are required").trim(),
-  projects: z.string().optional().default(""),
-  expectations: z.string().optional().default(""),
-  vagera: z.string().optional().default(""),
-  github: z.string().optional().default(""),
-  linkedin: z.string().optional().default(""),
-});
+const opexFormSchema = z
+  .object({
+    // Section 1: Personal Details
+    fullName: z.string().min(1, "Full name is required").trim().max(120),
+    branch: z.string().trim().max(150).optional().default(""),
+    branchAndDivision: z.string().trim().max(150).optional().default(""),
+    contactNumber: z
+      .string()
+      .min(10, "Contact number must be at least 10 digits")
+      .max(20, "Contact number is too long")
+      .trim(),
+    collegeEmail: z
+      .string()
+      .min(1, "College Email ID is required")
+      .email("Invalid email address")
+      .lowercase()
+      .trim()
+      .max(160),
+    // Section 2: Domain Preferences
+    domains: z.array(z.string().min(1).max(100)).min(1, "Select at least one domain").max(15),
+    firstPreference: z.string().max(100).optional().default(""),
+    secondPreference: z.string().max(100).optional().default(""),
+    thirdPreference: z.string().max(100).optional().default(""),
+    // Section 3: General Questions
+    aboutAndWhyIeee: z.string().max(4000).optional().default(""),
+    skillsForDomain: z.string().max(4000).optional().default(""),
+    ideaOrInitiative: z.string().max(4000).optional().default(""),
+    additionalThoughts: z.string().max(4000).optional().default(""),
+    // Optional dynamic admin custom questions
+    customAnswers: z.record(z.string(), z.string().max(4000)).optional().default({}),
+  })
+  .refine((data) => (data.branch || data.branchAndDivision).trim().length > 0, {
+    message: "Branch is required",
+    path: ["branch"],
+  });
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("token")?.value;
-    if (!token) {
-      return NextResponse.json({ success: false, message: "Unauthorized: Please log in first" }, { status: 401 });
-    }
-
-    const payload = await verifyJWT(token);
-    if (!payload || !payload.id) {
-      return NextResponse.json({ success: false, message: "Unauthorized: Invalid session" }, { status: 401 });
-    }
-
-    const tokenStatus = await checkGoogleTokenStatus();
-    if (tokenStatus.isExpired) {
-      return NextResponse.json({
-        success: false,
-        message: "We are experiencing technical issues with our Google Sheets integration (Google Token has expired or is invalid). Form submissions are temporarily disabled. Please contact the developer immediately to update the Google refresh token."
-      }, { status: 503 });
+    const session = await getSessionUser();
+    if (!session) {
+      return NextResponse.json(
+        { success: false, message: "Unauthorized: Please log in first" },
+        { status: 401 }
+      );
     }
 
     await connectDB();
-    const user = await User.findById(payload.id);
-    if (!user) {
-      return NextResponse.json({ success: false, message: "User not found" }, { status: 404 });
-    }
+    const user = session.doc;
 
-    // Must be a USER and verified
     if (user.role !== "USER") {
-      return NextResponse.json({ success: false, message: "Forbidden: Only regular candidates can apply." }, { status: 403 });
+      return NextResponse.json(
+        { success: false, message: "Forbidden: Only regular candidates can apply." },
+        { status: 403 }
+      );
     }
 
-    // Check if interview form is currently live
-    const interviewFormDoc = await SystemConfig.findOne({ key: "interviewForm" });
-    const configVal = interviewFormDoc ? interviewFormDoc.value : { isLive: false, mode: "MANUAL", start: null, end: null };
-    
-    let isLive = configVal.isLive;
-    if (configVal.mode === "AUTOMATIC") {
-      const now = new Date();
-      const start = configVal.start ? new Date(configVal.start) : null;
-      const end = configVal.end ? new Date(configVal.end) : null;
-      isLive = !!(start && end && now >= start && now <= end);
-    }
-    
-    if (!isLive) {
-      return NextResponse.json({ success: false, message: "Recruitment questionnaire is currently closed." }, { status: 400 });
+    const [interviewFormDoc, opexSettingsDoc] = await Promise.all([
+      SystemConfig.findOne({ key: "interviewForm" }).lean(),
+      SystemConfig.findOne({ key: "opexSettings" }).lean(),
+    ]);
+
+    const opexSettings = mergeOpexSettings(
+      (opexSettingsDoc as { value?: Record<string, unknown> } | null)?.value
+    );
+
+    if (!opexSettings.recruitmentPortalEnabled) {
+      return NextResponse.json(
+        { success: false, message: opexSettings.closedPortalMessage },
+        { status: 400 }
+      );
     }
 
-    if (!user.isEmailVerified) {
-      return NextResponse.json({ success: false, message: "Verification required: Please verify your email first." }, { status: 400 });
+    const formWindow: ScheduleWindowConfig = {
+      ...DEFAULT_SCHEDULE_WINDOW,
+      ...(((interviewFormDoc as { value?: Partial<ScheduleWindowConfig> } | null)?.value) || {}),
+    };
+
+    if (!computeWindowIsLive(formWindow)) {
+      return NextResponse.json(
+        { success: false, message: opexSettings.closedFormMessage },
+        { status: 400 }
+      );
     }
 
-    if (user.hasSubmittedInterview) {
-      return NextResponse.json({ success: false, message: "Application already submitted. You may now book a slot." }, { status: 400 });
+    if (opexSettings.blockOnGoogleTokenExpiry) {
+      const tokenStatus = await checkGoogleTokenStatus();
+      if (tokenStatus.isExpired) {
+        return NextResponse.json(
+          {
+            success: false,
+            message:
+              "We are experiencing technical issues with our Google Sheets integration. Form submissions are temporarily disabled. Please contact the administrator.",
+          },
+          { status: 503 }
+        );
+      }
+    }
+
+    if (opexSettings.requireEmailOtp && !user.isEmailVerified) {
+      return NextResponse.json(
+        { success: false, message: "Verification required: Please verify your email first." },
+        { status: 400 }
+      );
+    }
+
+    const existingApp = await OpexApplication.findOne({ userId: user._id }).lean();
+    if (existingApp || user.hasSubmittedOpex) {
+      return NextResponse.json(
+        { success: false, message: "You have already submitted your OPEX application." },
+        { status: 400 }
+      );
     }
 
     const body = await request.json();
-    const validation = recruitmentFormSchema.safeParse(body);
+    const validation = opexFormSchema.safeParse(body);
     if (!validation.success) {
-      return NextResponse.json({ success: false, message: "Invalid application inputs", errors: validation.error.format() }, { status: 400 });
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Please check your form inputs and try again.",
+          errors: validation.error.format(),
+        },
+        { status: 400 }
+      );
     }
 
-    const interviewData = {
-      userId: user._id,
-      email: user.email,
-      ...validation.data,
-    };
+    const data = validation.data;
 
-    const application = new Interview(interviewData);
+    // Enforce admin-configured limits & required fields
+    if (data.domains.length > opexSettings.maxDomainsSelectable) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: `You can select a maximum of ${opexSettings.maxDomainsSelectable} domain(s).`,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (opexSettings.enablePreferenceRanking) {
+      if (!data.firstPreference.trim()) {
+        return NextResponse.json(
+          { success: false, message: "First Preference is required." },
+          { status: 400 }
+        );
+      }
+      if (opexSettings.requireSecondPreference && !data.secondPreference.trim()) {
+        return NextResponse.json(
+          { success: false, message: "Second Preference is required." },
+          { status: 400 }
+        );
+      }
+      if (opexSettings.requireThirdPreference && !data.thirdPreference.trim()) {
+        return NextResponse.json(
+          { success: false, message: "Third Preference is required." },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (opexSettings.requireAboutAndWhyIeee && !data.aboutAndWhyIeee.trim()) {
+      return NextResponse.json(
+        { success: false, message: `${opexSettings.labelAboutAndWhyIeee} is required.` },
+        { status: 400 }
+      );
+    }
+    if (opexSettings.requireSkillsForDomain && !data.skillsForDomain.trim()) {
+      return NextResponse.json(
+        { success: false, message: `${opexSettings.labelSkillsForDomain} is required.` },
+        { status: 400 }
+      );
+    }
+    if (opexSettings.requireIdeaOrInitiative && !data.ideaOrInitiative.trim()) {
+      return NextResponse.json(
+        { success: false, message: `${opexSettings.labelIdeaOrInitiative} is required.` },
+        { status: 400 }
+      );
+    }
+    if (opexSettings.requireAdditionalThoughts && !data.additionalThoughts.trim()) {
+      return NextResponse.json(
+        { success: false, message: `${opexSettings.labelAdditionalThoughts} is required.` },
+        { status: 400 }
+      );
+    }
+
+    for (const q of opexSettings.customQuestions) {
+      if (q.required && !(data.customAnswers[q.id] || "").trim()) {
+        return NextResponse.json(
+          { success: false, message: `"${q.label}" is required.` },
+          { status: 400 }
+        );
+      }
+    }
+
+    const resolvedBranch = (data.branch || data.branchAndDivision).trim();
+
+    const application = new OpexApplication({
+      userId: user._id,
+      fullName: data.fullName,
+      branch: resolvedBranch,
+      branchAndDivision: data.branchAndDivision?.trim() || "",
+      contactNumber: data.contactNumber,
+      collegeEmail: data.collegeEmail,
+      domains: data.domains,
+      firstPreference: data.firstPreference.trim(),
+      secondPreference: data.secondPreference.trim(),
+      thirdPreference: data.thirdPreference.trim(),
+      aboutAndWhyIeee: data.aboutAndWhyIeee.trim(),
+      skillsForDomain: data.skillsForDomain.trim(),
+      ideaOrInitiative: data.ideaOrInitiative.trim(),
+      additionalThoughts: data.additionalThoughts.trim(),
+      customAnswers: data.customAnswers,
+      campaign: opexSettings.campaignTag || "OPEX_FY",
+      googleSheetSynced: false,
+      googleSheetSyncedAt: null,
+    });
+
     await application.save();
 
-    user.hasSubmittedInterview = true;
+    user.hasSubmittedOpex = true;
     await user.save();
 
-    // Google Sheets Response Sync
+    // Non-blocking Google Sheets sync — NEVER fail the student's submission if Sheets is unavailable
     try {
-      await logResponseToGoogleSheet({
-        fullname: validation.data.fullname,
-        email: user.email,
-        phone_number: validation.data.phone_number,
-        github: validation.data.github,
-        linkedin: validation.data.linkedin,
-        branch: validation.data.branch,
-        whyPart: validation.data.whyPart,
-        domain: validation.data.domain,
-        whyWork: validation.data.whyWork,
-        skills: validation.data.skills,
-        projects: validation.data.projects,
-        expectations: validation.data.expectations,
-        vagera: validation.data.vagera,
+      const syncResult = await appendOpexToGoogleSheet({
+        createdAt: application.createdAt,
+        fullName: application.fullName,
+        branch: application.branch,
+        branchAndDivision: application.branchAndDivision,
+        contactNumber: application.contactNumber,
+        collegeEmail: application.collegeEmail,
+        domains: application.domains,
+        firstPreference: application.firstPreference,
+        secondPreference: application.secondPreference,
+        thirdPreference: application.thirdPreference,
+        aboutAndWhyIeee: application.aboutAndWhyIeee,
+        skillsForDomain: application.skillsForDomain,
+        ideaOrInitiative: application.ideaOrInitiative,
+        additionalThoughts: application.additionalThoughts,
+        customAnswers: application.customAnswers,
       });
-    } catch (sheetErr: any) {
-      console.error("[Google Sheets Response Sync Error]:", sheetErr.message);
+
+      if (syncResult.synced) {
+        application.googleSheetSynced = true;
+        application.googleSheetSyncedAt = new Date();
+        await application.save();
+      } else if (syncResult.error) {
+        console.warn("[Google Sheets OPEX Sync Skipped/Failed]:", syncResult.error);
+      }
+    } catch (sheetErr: unknown) {
+      const msg = sheetErr instanceof Error ? sheetErr.message : "Unknown error";
+      console.error("[Google Sheets OPEX Sync Error]:", msg);
     }
 
     return NextResponse.json({
       success: true,
-      message: "Application submitted successfully! Redirecting you to Slot Booking.",
+      message: "OPEX application submitted successfully!",
       data: application.toJSON(),
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("POST /api/recruitment/apply error:", error);
-    return NextResponse.json({ success: false, message: "An internal server error occurred" }, { status: 500 });
+    return NextResponse.json(
+      { success: false, message: "An internal server error occurred" },
+      { status: 500 }
+    );
   }
 }

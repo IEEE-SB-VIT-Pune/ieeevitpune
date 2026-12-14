@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { Eye, EyeOff, Lock, Mail, Loader2, AlertCircle } from "lucide-react";
+import { Eye, EyeOff, Loader2, AlertCircle } from "lucide-react";
 
 import ieeeLogo from "@/assets/images/footer/IEEE_logo2.png";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
@@ -15,24 +15,25 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
+import { AuthPageFallback } from "@/components/auth/auth-page-fallback";
 import { loginUser } from "@/services/auth";
+import { getSafeRedirectPath } from "@/lib/safe-redirect";
 
 const loginSchema = z.object({
   email: z.string().min(1, "Email is required").email("Invalid email address"),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+  password: z.string().min(1, "Password is required"),
   rememberMe: z.boolean(),
 });
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
-export default function LoginPage() {
+function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
-  // Read message parameters from middleware redirect (e.g. error=inactive, error=forbidden)
   const redirectError = searchParams.get("error");
   const getRedirectMessage = () => {
     if (redirectError === "inactive") return "Your session has expired because your account is inactive.";
@@ -59,23 +60,24 @@ export default function LoginPage() {
     try {
       const response = await loginUser(values);
       if (response.success) {
-        // Redirect to dashboard on successful login
-        const from = searchParams.get("from") || (response.user?.role === "ADMIN" ? "/dashboard" : "/recruitment");
+        const fallback = response.user?.role === "ADMIN" ? "/dashboard" : "/recruitment";
+        const from = getSafeRedirectPath(searchParams.get("from"), fallback);
         router.push(from);
         router.refresh();
       } else {
         setApiError(response.message || "Invalid credentials. Please try again.");
       }
-    } catch (error) {
+    } catch {
       setApiError("A network error occurred. Please check your connection.");
     } finally {
       setLoading(false);
     }
   };
 
+  const safeFrom = getSafeRedirectPath(searchParams.get("from"), "");
+
   return (
     <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-4 relative overflow-hidden">
-      {/* Decorative Blur Orbs */}
       <div className="absolute inset-0 -z-10 overflow-hidden">
         <div className="absolute top-1/4 left-1/4 h-80 w-80 rounded-full bg-primary/10 blur-[100px]" />
         <div className="absolute bottom-1/4 right-1/4 h-80 w-80 rounded-full bg-secondary/10 blur-[100px]" />
@@ -86,7 +88,7 @@ export default function LoginPage() {
           <div className="h-16 w-16 rounded-xl bg-card/80 border border-primary/20 p-2 flex items-center justify-center shadow-lg">
             <Image
               src={ieeeLogo}
-              alt="Club CMS Logo"
+              alt="IEEE logo"
               width={64}
               height={64}
               className="object-contain h-full w-full"
@@ -104,7 +106,6 @@ export default function LoginPage() {
 
         <CardContent>
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-            {/* Redirect / API Errors */}
             {(apiError || getRedirectMessage()) && (
               <div className="flex items-start gap-2.5 p-3 rounded-lg border border-destructive/20 bg-destructive/10 text-sm text-destructive-foreground">
                 <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -112,27 +113,22 @@ export default function LoginPage() {
               </div>
             )}
 
-            {/* Email Field */}
             <div className="space-y-1.5">
               <Label htmlFor="email">Email Address</Label>
-              <div className="relative">
-                {/* <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /> */}
-                <Input
-                  id="email"
-                  type="email"
-                  placeholder="name@vit.edu"
-                  className="pl-9"
-                  error={!!errors.email}
-                  disabled={loading}
-                  {...register("email")}
-                />
-              </div>
+              <Input
+                id="email"
+                type="email"
+                placeholder="name@vit.edu"
+                autoComplete="email"
+                error={!!errors.email}
+                disabled={loading}
+                {...register("email")}
+              />
               {errors.email && (
                 <p className="text-xs font-semibold text-destructive">{errors.email.message}</p>
               )}
             </div>
 
-            {/* Password Field */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label htmlFor="password">Password</Label>
@@ -144,12 +140,12 @@ export default function LoginPage() {
                 </Link>
               </div>
               <div className="relative">
-                {/* <Lock className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" /> */}
                 <Input
                   id="password"
                   type={showPassword ? "text" : "password"}
                   placeholder="••••••••"
-                  className="pl-9 pr-10"
+                  autoComplete="current-password"
+                  className="pr-10"
                   error={!!errors.password}
                   disabled={loading}
                   {...register("password")}
@@ -157,8 +153,9 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-3 h-4 w-4 text-muted-foreground hover:text-foreground focus-visible:outline-none"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus-visible:outline-none"
                   disabled={loading}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
@@ -168,22 +165,25 @@ export default function LoginPage() {
               )}
             </div>
 
-            {/* Remember Me */}
-            <div className="flex items-center space-x-2 py-1">
-              <Checkbox
-                id="rememberMe"
-                disabled={loading}
-                {...register("rememberMe")}
-              />
-              <label
-                htmlFor="rememberMe"
-                className="text-xs font-semibold text-muted-foreground cursor-pointer select-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-              >
-                Remember me for 30 days
-              </label>
+            <div className="space-y-1 py-1">
+              <div className="flex items-center space-x-2">
+                <Checkbox
+                  id="rememberMe"
+                  disabled={loading}
+                  {...register("rememberMe")}
+                />
+                <label
+                  htmlFor="rememberMe"
+                  className="text-xs font-semibold text-muted-foreground cursor-pointer select-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+                >
+                  Remember me for 30 days
+                </label>
+              </div>
+              <p className="text-[10px] text-muted-foreground pl-6">
+                Sessions last 1 day by default unless you choose remember me.
+              </p>
             </div>
 
-            {/* Submit Button */}
             <Button
               type="submit"
               className="w-full flex items-center justify-center gap-2 mt-2"
@@ -197,8 +197,11 @@ export default function LoginPage() {
 
         <CardFooter className="flex flex-col text-center justify-center gap-3.5 border-t border-border/40 pt-4">
           <p className="text-xs text-muted-foreground">
-            Don't have an account?{" "}
-            <Link href={`/register${searchParams.get("from") ? `?from=${encodeURIComponent(searchParams.get("from")!)}` : ""}`} className="text-primary hover:underline font-semibold">
+            Don&apos;t have an account?{" "}
+            <Link
+              href={`/register${safeFrom ? `?from=${encodeURIComponent(safeFrom)}` : ""}`}
+              className="text-primary hover:underline font-semibold"
+            >
               Sign Up
             </Link>
           </p>
@@ -208,5 +211,13 @@ export default function LoginPage() {
         </CardFooter>
       </Card>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<AuthPageFallback />}>
+      <LoginForm />
+    </Suspense>
   );
 }

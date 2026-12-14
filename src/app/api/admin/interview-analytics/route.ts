@@ -1,55 +1,129 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import fs from "fs";
-import path from "path";
 import connectDB from "@/lib/db";
-import { User } from "@/models/User";
 import { Slot } from "@/models/Slot";
-import { Interview } from "@/models/Interview";
-import { verifyJWT } from "@/lib/jwt";
+import { OpexApplication } from "@/models/OpexApplication";
+import { getAdminSessionUser } from "@/lib/session";
 
-async function verifyAdmin() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get("token")?.value;
-  if (!token) return null;
+const IST_TIMEZONE = "Asia/Kolkata";
 
-  const payload = await verifyJWT(token);
-  if (!payload || !payload.id) return null;
+function getISTDateKey(dateObj: Date): string {
+  // en-CA formats as YYYY-MM-DD, ideal for chronological sorting
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: IST_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(dateObj);
+}
 
-  await connectDB();
-  const currentUser = await User.findById(payload.id);
-  if (!currentUser || currentUser.status !== "ACTIVE" || currentUser.role !== "ADMIN") {
-    return null;
+function formatSlotDateIST(dateObj: Date): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST_TIMEZONE,
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(dateObj);
+}
+
+function formatTimeIST(dateObj: Date): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(dateObj);
+}
+
+function formatTimeRangeIST(startObj: Date, endObj: Date): string {
+  return `${formatTimeIST(startObj)} - ${formatTimeIST(endObj)}`;
+}
+
+function formatDateTimeIST(dateObj: Date): string {
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST_TIMEZONE,
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(dateObj);
+}
+
+interface BookingReference {
+  slotId: string;
+  slotDate: string;
+  slotTime: string;
+  panel: string;
+  allottedBy: "ADMIN" | "STUDENT";
+  isAdminAllotted: boolean;
+  bookedAt: string | null;
+}
+
+interface RawSlotStudent {
+  studentId?: { toString(): string } | string;
+  studentEmail?: string;
+  studentName?: string;
+  panel?: number;
+  bookedAt?: Date | string;
+  allottedBy?: string;
+  isAdminAllotted?: boolean;
+}
+
+interface RawSlot {
+  _id: { toString(): string } | string;
+  dateTime: Date | string;
+  endDateTime: Date | string;
+  students?: RawSlotStudent[];
+}
+
+interface RawOpexApplication {
+  _id: { toString(): string } | string;
+  userId?: { toString(): string } | string;
+  fullName?: string;
+  branch?: string;
+  branchAndDivision?: string;
+  contactNumber?: string;
+  collegeEmail?: string;
+  domains?: string[];
+  firstPreference?: string;
+  secondPreference?: string;
+  thirdPreference?: string;
+  aboutAndWhyIeee?: string;
+  skillsForDomain?: string;
+  ideaOrInitiative?: string;
+  additionalThoughts?: string;
+  customAnswers?: Record<string, unknown> | null;
+  campaign?: string;
+  googleSheetSynced?: boolean;
+  googleSheetSyncedAt?: Date | string | null;
+  createdAt?: Date | string;
+}
+
+function normalizeCustomAnswers(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
   }
-  return currentUser;
-}
-
-const DATA_JSON_PATH = path.join(process.cwd(), "src", "lib", "interview_analytics_data.json");
-
-function formatDateStr(dateObj: Date): string {
-  const d = dateObj.getDate();
-  const m = dateObj.getMonth() + 1;
-  const y = dateObj.getFullYear();
-  return `${d}/${m}/${y}`;
-}
-
-function formatTimeRange(startObj: Date, endObj: Date): string {
-  const formatTime = (d: Date) => {
-    let hours = d.getHours();
-    const minutes = d.getMinutes();
-    const ampm = hours >= 12 ? "pm" : "am";
-    hours = hours % 12;
-    hours = hours ? hours : 12;
-    const strHours = hours < 10 ? `0${hours}` : `${hours}`;
-    const strMinutes = minutes < 10 ? `0${minutes}` : `${minutes}`;
-    return `${strHours}:${strMinutes} ${ampm}`;
-  };
-  return `${formatTime(startObj)} - ${formatTime(endObj)}`;
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const cleanKey = key.trim();
+    if (!cleanKey) continue;
+    if (value === null || value === undefined) {
+      result[cleanKey] = "";
+    } else if (Array.isArray(value)) {
+      result[cleanKey] = value.map((item) => String(item)).join(", ");
+    } else if (typeof value === "object") {
+      result[cleanKey] = JSON.stringify(value);
+    } else {
+      result[cleanKey] = String(value).trim();
+    }
+  }
+  return result;
 }
 
 export async function GET() {
   try {
-    const admin = await verifyAdmin();
+    const admin = await getAdminSessionUser();
     if (!admin) {
       return NextResponse.json(
         { success: false, message: "Forbidden: Administrator access required" },
@@ -59,203 +133,218 @@ export async function GET() {
 
     await connectDB();
 
-    // Query live MongoDB collections (Read-Only)
-    const [dbSlots, dbInterviews, dbUsers] = await Promise.all([
+    const [dbOpexRaw, dbSlotsRaw] = await Promise.all([
+      OpexApplication.find({}).sort({ createdAt: -1 }).lean(),
       Slot.find({}).lean(),
-      Interview.find({}).lean(),
-      User.find({}, { name: 1, email: 1, role: 1, status: 1 }).lean(),
     ]);
 
-    // Build lookup for interview responses by email & userId
-    const interviewByEmail = new Map<string, any>();
-    dbInterviews.forEach((inv: any) => {
-      if (inv.email) {
-        interviewByEmail.set(inv.email.toLowerCase().trim(), inv);
-      }
-    });
+    const dbOpex = dbOpexRaw as unknown as RawOpexApplication[];
+    const dbSlots = dbSlotsRaw as unknown as RawSlot[];
 
-    const candidates: any[] = [];
-    const bookedEmails = new Set<string>();
+    // Cross-reference slot bookings by collegeEmail and userId
+    const bookingByEmail = new Map<string, BookingReference>();
+    const bookingByUserId = new Map<string, BookingReference>();
 
-    // Process live Slot bookings
-    dbSlots.forEach((slot: any) => {
+    for (const slot of dbSlots) {
       const start = new Date(slot.dateTime);
       const end = new Date(slot.endDateTime);
-      const dateStr = formatDateStr(start);
-      const timeStr = formatTimeRange(start, end);
+      const slotId = typeof slot._id === "string" ? slot._id : slot._id.toString();
+      const slotDate = Number.isNaN(start.getTime()) ? "Unscheduled" : formatSlotDateIST(start);
+      const slotTime =
+        Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())
+          ? "Unscheduled"
+          : formatTimeRangeIST(start, end);
 
-      if (Array.isArray(slot.students)) {
-        slot.students.forEach((st: any) => {
-          const studentEmail = st.studentEmail ? st.studentEmail.toLowerCase().trim() : "";
-          if (studentEmail) bookedEmails.add(studentEmail);
+      if (!Array.isArray(slot.students)) continue;
 
-          const inv = interviewByEmail.get(studentEmail);
-          const domainList: string[] = Array.isArray(inv?.domain)
-            ? inv.domain
-            : inv?.domain
-            ? [inv.domain]
-            : [];
+      for (const st of slot.students) {
+        const isAdminAllotted = Boolean(st.isAdminAllotted || st.allottedBy === "ADMIN");
+        const allottedBy: "ADMIN" | "STUDENT" = isAdminAllotted ? "ADMIN" : "STUDENT";
+        const bookedAtDate = st.bookedAt ? new Date(st.bookedAt) : null;
+        const bookingInfo: BookingReference = {
+          slotId,
+          slotDate,
+          slotTime,
+          panel: `Panel ${st.panel || 1}`,
+          allottedBy,
+          isAdminAllotted,
+          bookedAt:
+            bookedAtDate && !Number.isNaN(bookedAtDate.getTime())
+              ? bookedAtDate.toISOString()
+              : null,
+        };
 
-          candidates.push({
-            timestamp: st.bookedAt ? new Date(st.bookedAt).toLocaleString("en-IN") : "",
-            name: st.studentName || inv?.fullname || "N/A",
-            email: studentEmail || st.studentEmail || "N/A",
-            phone: inv?.phone_number || "N/A",
-            branch: inv?.branch || "N/A",
-            domain: domainList.join(", "),
-            domains: domainList,
-            date: dateStr,
-            time_slot: timeStr,
-            panel: `Panel ${st.panel || 1}`,
-            status: "BOOKED",
-            allottedBy: st.allottedBy || (st.isAdminAllotted ? "ADMIN" : "STUDENT"),
-            isAdminAllotted: !!(st.isAdminAllotted || st.allottedBy === "ADMIN"),
-            github: inv?.github || "",
-            linkedin: inv?.linkedin || "",
-            skills: inv?.skills || "",
-            whyPart: inv?.whyPart || "",
-            whyWork: inv?.whyWork || "",
-            projects: inv?.projects || "",
-            expectations: inv?.expectations || "",
-            vagera: inv?.vagera || "",
-          });
-        });
-      }
-    });
-
-    // Also include candidates from Interview collection who haven't booked a slot yet (ONLY those who filled out the recruitment form)
-    dbInterviews.forEach((inv: any) => {
-      const email = inv.email ? inv.email.toLowerCase().trim() : "";
-      if (email && !bookedEmails.has(email)) {
-        bookedEmails.add(email);
-        const domainList: string[] = Array.isArray(inv.domain) ? inv.domain : inv.domain ? [inv.domain] : [];
-        candidates.push({
-          timestamp: inv.createdAt ? new Date(inv.createdAt).toLocaleString("en-IN") : "",
-          name: inv.fullname || "N/A",
-          email: email,
-          phone: inv.phone_number || "N/A",
-          branch: inv.branch || "N/A",
-          domain: domainList.join(", "),
-          domains: domainList,
-          date: "Unscheduled",
-          time_slot: "Unscheduled",
-          panel: "N/A",
-          status: "PENDING_BOOKING",
-          allottedBy: "NONE",
-          isAdminAllotted: false,
-          github: inv.github || "",
-          linkedin: inv.linkedin || "",
-          skills: inv.skills || "",
-          whyPart: inv.whyPart || "",
-          whyWork: inv.whyWork || "",
-          projects: inv.projects || "",
-          expectations: inv.expectations || "",
-          vagera: inv.vagera || "",
-        });
-      }
-    });
-
-    // If live MongoDB has candidate records, compute live statistics
-    if (candidates.length > 0) {
-      const total_slots = candidates.length;
-      const booked_slots = candidates.filter((c) => c.status === "BOOKED").length;
-      const pending_slots = candidates.filter((c) => c.status === "PENDING_BOOKING").length;
-      const admin_allotted_slots = candidates.filter((c) => c.status === "BOOKED" && c.isAdminAllotted).length;
-      const self_booked_slots = candidates.filter((c) => c.status === "BOOKED" && !c.isAdminAllotted).length;
-      const cancelled_slots = candidates.filter((c) => c.status === "CANCELLED").length;
-      const total_applicants = Math.max(candidates.length, dbInterviews.length, dbUsers.length);
-
-      const domain_counts: Record<string, number> = {};
-      const date_counts: Record<string, number> = {};
-      const time_counts: Record<string, number> = {};
-      const panel_counts: Record<string, number> = {};
-      const branch_counts: Record<string, number> = {};
-
-      candidates.forEach((c) => {
-        if (c.status === "BOOKED") {
-          (c.domains || []).forEach((d: string) => {
-            domain_counts[d] = (domain_counts[d] || 0) + 1;
-          });
-          if (c.date && c.date !== "Unscheduled") {
-            date_counts[c.date] = (date_counts[c.date] || 0) + 1;
-          }
-          if (c.time_slot && c.time_slot !== "Unscheduled") {
-            time_counts[c.time_slot] = (time_counts[c.time_slot] || 0) + 1;
-          }
-          if (c.panel && c.panel !== "N/A") {
-            panel_counts[c.panel] = (panel_counts[c.panel] || 0) + 1;
-          }
-          if (c.branch && c.branch !== "N/A") {
-            branch_counts[c.branch] = (branch_counts[c.branch] || 0) + 1;
-          }
+        const emailKey = (st.studentEmail || "").toLowerCase().trim();
+        if (emailKey) {
+          bookingByEmail.set(emailKey, bookingInfo);
         }
-      });
 
-      const unique_dates = Array.from(new Set(candidates.map((c) => c.date).filter(Boolean))).sort();
-      const unique_times = Array.from(new Set(candidates.map((c) => c.time_slot).filter(Boolean))).sort();
-      const unique_domains = Object.keys(domain_counts).sort();
-      const unique_panels = Array.from(new Set(candidates.map((c) => c.panel).filter(Boolean))).sort();
+        const uidKey = st.studentId
+          ? typeof st.studentId === "string"
+            ? st.studentId
+            : st.studentId.toString()
+          : "";
+        if (uidKey) {
+          bookingByUserId.set(uidKey, bookingInfo);
+        }
+      }
+    }
 
-      const stats = {
-        total_slots,
-        booked_slots,
-        pending_slots,
-        admin_allotted_slots,
-        self_booked_slots,
-        cancelled_slots,
-        total_applicants,
-        domain_counts,
-        date_counts,
-        time_counts,
-        panel_counts,
-        branch_counts,
-        unique_dates,
-        unique_times,
-        unique_domains,
-        unique_panels,
+    const todayKey = getISTDateKey(new Date());
+
+    const domainCounts: Record<string, number> = {};
+    const firstPreferenceCounts: Record<string, number> = {};
+    const secondPreferenceCounts: Record<string, number> = {};
+    const thirdPreferenceCounts: Record<string, number> = {};
+    const branchCounts: Record<string, number> = {};
+    const dailyCountsMap: Record<string, number> = {};
+
+    let bookedCount = 0;
+    let pendingBookingCount = 0;
+    let sheetSyncedCount = 0;
+    let todayCount = 0;
+
+    const applicants = dbOpex.map((app) => {
+      const id = typeof app._id === "string" ? app._id : app._id.toString();
+      const userId = app.userId
+        ? typeof app.userId === "string"
+          ? app.userId
+          : app.userId.toString()
+        : "";
+      const collegeEmail = (app.collegeEmail || "").toLowerCase().trim();
+      const branch = (app.branch || app.branchAndDivision || "").trim() || "Unspecified";
+      const domains = Array.isArray(app.domains)
+        ? app.domains.map((d) => String(d).trim()).filter(Boolean)
+        : [];
+      const firstPreference = (app.firstPreference || "").trim();
+      const secondPreference = (app.secondPreference || "").trim();
+      const thirdPreference = (app.thirdPreference || "").trim();
+      const googleSheetSynced = Boolean(app.googleSheetSynced);
+
+      const createdAtDate = app.createdAt ? new Date(app.createdAt) : null;
+      const validCreatedAt =
+        createdAtDate && !Number.isNaN(createdAtDate.getTime()) ? createdAtDate : null;
+      const submittedDate = validCreatedAt ? getISTDateKey(validCreatedAt) : "";
+      const submittedAtFormatted = validCreatedAt ? formatDateTimeIST(validCreatedAt) : "N/A";
+
+      const syncedAtDate = app.googleSheetSyncedAt ? new Date(app.googleSheetSyncedAt) : null;
+      const googleSheetSyncedAt =
+        syncedAtDate && !Number.isNaN(syncedAtDate.getTime()) ? syncedAtDate.toISOString() : null;
+
+      const booking =
+        (collegeEmail ? bookingByEmail.get(collegeEmail) : undefined) ||
+        (userId ? bookingByUserId.get(userId) : undefined);
+
+      const bookingStatus: "BOOKED" | "PENDING_BOOKING" = booking ? "BOOKED" : "PENDING_BOOKING";
+
+      // Update aggregate counts across ALL OPEX applications
+      if (bookingStatus === "BOOKED") {
+        bookedCount += 1;
+      } else {
+        pendingBookingCount += 1;
+      }
+
+      if (googleSheetSynced) {
+        sheetSyncedCount += 1;
+      }
+
+      if (submittedDate) {
+        dailyCountsMap[submittedDate] = (dailyCountsMap[submittedDate] || 0) + 1;
+        if (submittedDate === todayKey) {
+          todayCount += 1;
+        }
+      }
+
+      for (const domain of domains) {
+        domainCounts[domain] = (domainCounts[domain] || 0) + 1;
+      }
+
+      if (firstPreference) {
+        firstPreferenceCounts[firstPreference] =
+          (firstPreferenceCounts[firstPreference] || 0) + 1;
+      }
+      if (secondPreference) {
+        secondPreferenceCounts[secondPreference] =
+          (secondPreferenceCounts[secondPreference] || 0) + 1;
+      }
+      if (thirdPreference) {
+        thirdPreferenceCounts[thirdPreference] =
+          (thirdPreferenceCounts[thirdPreference] || 0) + 1;
+      }
+
+      branchCounts[branch] = (branchCounts[branch] || 0) + 1;
+
+      return {
+        id,
+        userId,
+        fullName: (app.fullName || "").trim() || "N/A",
+        collegeEmail: collegeEmail || "N/A",
+        contactNumber: (app.contactNumber || "").trim() || "N/A",
+        branch,
+        branchAndDivision: (app.branchAndDivision || "").trim(),
+        domains,
+        firstPreference,
+        secondPreference,
+        thirdPreference,
+        aboutAndWhyIeee: (app.aboutAndWhyIeee || "").trim(),
+        skillsForDomain: (app.skillsForDomain || "").trim(),
+        ideaOrInitiative: (app.ideaOrInitiative || "").trim(),
+        additionalThoughts: (app.additionalThoughts || "").trim(),
+        customAnswers: normalizeCustomAnswers(app.customAnswers),
+        campaign: (app.campaign || "OPEX_FY").trim(),
+        googleSheetSynced,
+        googleSheetSyncedAt,
+        createdAt: validCreatedAt ? validCreatedAt.toISOString() : null,
+        submittedDate,
+        submittedAtFormatted,
+        bookingStatus,
+        slotId: booking?.slotId || null,
+        slotDate: booking?.slotDate || "Unscheduled",
+        slotTime: booking?.slotTime || "Unscheduled",
+        panel: booking?.panel || "N/A",
+        allottedBy: booking ? booking.allottedBy : "NONE",
+        isAdminAllotted: booking ? booking.isAdminAllotted : false,
+        bookedAt: booking?.bookedAt || null,
       };
+    });
 
-      return NextResponse.json({
-        success: true,
-        source: "LIVE_DATABASE",
-        stats,
-        candidates,
-      });
-    }
+    const dailySubmissions = Object.entries(dailyCountsMap)
+      .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+      .map(([date, count]) => ({ date, count }));
 
-    // Fallback to static file if MongoDB yields no records yet
-    if (fs.existsSync(DATA_JSON_PATH)) {
-      const rawData = fs.readFileSync(DATA_JSON_PATH, "utf-8");
-      const parsedData = JSON.parse(rawData);
-      return NextResponse.json({
-        success: true,
-        source: "DATASET_FILE",
-        stats: parsedData.stats,
-        candidates: parsedData.candidates,
-      });
-    }
+    const uniqueDates = dailySubmissions.map((entry) => entry.date);
+    const uniqueDomains = Object.keys(domainCounts).sort((a, b) => a.localeCompare(b));
+    const uniqueBranches = Object.keys(branchCounts).sort((a, b) => a.localeCompare(b));
+    const uniqueFirstPreferences = Object.keys(firstPreferenceCounts).sort((a, b) =>
+      a.localeCompare(b)
+    );
+
+    const stats = {
+      totalApplications: applicants.length,
+      bookedCount,
+      pendingBookingCount,
+      sheetSyncedCount,
+      uniqueBranchesCount: uniqueBranches.length,
+      todayCount,
+      domainCounts,
+      firstPreferenceCounts,
+      secondPreferenceCounts,
+      thirdPreferenceCounts,
+      branchCounts,
+      dailySubmissions,
+      uniqueDates,
+      uniqueDomains,
+      uniqueBranches,
+      uniqueFirstPreferences,
+    };
 
     return NextResponse.json({
       success: true,
-      source: "EMPTY",
-      stats: {
-        total_slots: 0,
-        booked_slots: 0,
-        cancelled_slots: 0,
-        total_applicants: 0,
-        domain_counts: {},
-        date_counts: {},
-        time_counts: {},
-        panel_counts: {},
-        branch_counts: {},
-        unique_dates: [],
-        unique_times: [],
-        unique_domains: [],
-        unique_panels: [],
-      },
-      candidates: [],
+      source: applicants.length > 0 ? "LIVE_DATABASE" : "EMPTY",
+      stats,
+      applicants,
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("GET /api/admin/interview-analytics error:", error);
     return NextResponse.json(
       { success: false, message: "An internal server error occurred" },

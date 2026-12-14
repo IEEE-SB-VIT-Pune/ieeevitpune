@@ -1,9 +1,10 @@
 import type { ComponentType, ReactNode } from "react";
-import { Instagram, Ticket, Youtube } from "lucide-react";
+import { Instagram, UserPlus, Youtube } from "lucide-react";
 
 import codeGif from "@/assets/images/events/eventPage_Animation/code.gif";
 import neuralGif from "@/assets/images/events/eventPage_Animation/neural.gif";
 import IeeeTechUncut from "@/assets/images/events/event_poster/IEEE_tech_uncut.jpeg";
+import OpexRecruitmentPoster from "@/assets/images/events/opex/OpexRecruitment.jpeg";
 
 export type EventCTA = {
   label: string;
@@ -76,11 +77,90 @@ const LOVE_BABBAR: EventSpeaker = {
 
 export const UPCOMING_EVENTS = [
   {
+    id: "opex-recruitment-2026",
+    title: "OPEX Recruitment",
+    subtitle: "FY Volunteers — IEEE Student Branch VIT Pune",
+    category: "Recruitment",
+    badge: "Open for FY Students",
+    date: "Applications Open",
+    time: "FY Volunteers",
+    venue: "VIT Pune",
+    mode: "HYBRID",
+    image: OpexRecruitmentPoster.src,
+    posterOrientation: "portrait",
+    highlights: [
+      "Behind the IEEE events",
+      "With the community",
+      "For the real impact",
+      "Open to First Year (FY) students across all branches",
+    ],
+    shortDescription:
+      "Step behind the scenes of IEEE Student Branch VIT Pune as an OPEX FY Volunteer — collaborate across domains, build with the community, and drive real campus impact.",
+    description: (
+      <div className="space-y-6">
+        <section className="space-y-3">
+          <h3>About OPEX Recruitment</h3>
+          <p>
+            <strong>OPEX (Operations &amp; Execution)</strong> is the gateway
+            for First Year (FY) students at VIT Pune to become an active part of{" "}
+            <strong>IEEE Student Branch VIT Pune</strong>.
+          </p>
+          <p>
+            As an FY Volunteer, you work closely with Execom leads and domain
+            teams — getting hands-on exposure to event execution, technical
+            initiatives, design, media, outreach, and community building right
+            from your first year.
+          </p>
+        </section>
+
+        <section className="space-y-3">
+          <h3>Why Join as an FY Volunteer?</h3>
+          <ul>
+            <li>
+              <strong>Behind the IEEE events:</strong> Help plan, coordinate,
+              and power flagship sessions, workshops, and hackathons on campus.
+            </li>
+            <li>
+              <strong>With the community:</strong> Collaborate with seniors,
+              mentors, and peers who share a passion for technology and
+              leadership.
+            </li>
+            <li>
+              <strong>For the real impact:</strong> Contribute to initiatives
+              that reach hundreds of students and build skills that last beyond
+              the classroom.
+            </li>
+          </ul>
+        </section>
+
+        <section className="space-y-3">
+          <h3>Who Can Apply?</h3>
+          <p>
+            Open to all <strong>First Year (FY)</strong> students across every
+            branch at VIT Pune. No prior club experience is required — just
+            curiosity, ownership, and the drive to learn and contribute.
+          </p>
+        </section>
+      </div>
+    ),
+    ctas: [
+      {
+        label: "Apply Now",
+        href: "/recruitment",
+        variant: "primary",
+        icon: UserPlus,
+      },
+    ],
+  },
+] satisfies readonly Event[];
+
+export const PREVIOUS_EVENTS = [
+  {
     id: "ieee-day-2026",
     title: "IEEE DAY 2026",
     subtitle: "TECH PE CHARCHA with Love Babbar",
     category: "IEEE Day",
-    badge: "Flagship Keynote",
+    badge: "Completed Flagship",
     date: "21 October",
     time: "12:00 PM – 3:15 PM",
     venue: "VIT Pune Bibwewadi Campus (Auditorium - Sharad Arena)",
@@ -175,7 +255,6 @@ export const UPCOMING_EVENTS = [
           </p>
         </section>
 
-
         <section className="space-y-3">
           <h3>What to Expect</h3>
           <ul>
@@ -188,7 +267,7 @@ export const UPCOMING_EVENTS = [
               students understand the evolving technology landscape.
             </li>
             <li>
-              Interactive Q&A segments where participants can engage directly
+              Interactive Q&amp;A segments where participants can engage directly
               with speakers and get personalized guidance.
             </li>
           </ul>
@@ -210,7 +289,7 @@ export const UPCOMING_EVENTS = [
               <strong>1:00 PM – 2:30 PM:</strong> Podcast with Mr. Babbar.
             </li>
             <li>
-              <strong>2:30 PM – 2:45 PM:</strong> Interactive Q&A session with
+              <strong>2:30 PM – 2:45 PM:</strong> Interactive Q&amp;A session with
               the audience.
             </li>
             <li>
@@ -252,18 +331,58 @@ export const UPCOMING_EVENTS = [
         </section>
       </div>
     ),
-    ctas: [
-      {
-        label: "Register on VIERP",
-        href: "https://vierp.in/",
-        variant: "primary",
-        icon: Ticket,
-      },
-    ],
   },
-] satisfies readonly Event[];
+  {
+    id: "execom-interviews-2026-2027",
+    title: "Execom Interviews 2026-2027",
+    subtitle: "Executive Committee Recruitment & Multi-Domain Panel Interviews",
+    category: "Recruitment",
+    badge: "Completed Recruitment",
+    date: "Tenure 2026–2027",
+    time: "Multi-Domain Panels",
+    venue: "VIT Pune",
+    mode: "HYBRID",
+    posterOrientation: "landscape",
+    highlights: [
+      "Multi-domain panels spanning Web, AI/ML, App Dev, Coding, Research & Operations",
+      "Hands-on technical discussions, portfolio reviews & leadership evaluations",
+      "Inducted the Executive Committee for Tenure 2026–2027 at VIT Pune",
+      "Engaged passionate applicants from across engineering branches",
+    ],
+    shortDescription:
+      "Multi-domain Executive Committee recruitment and panel interviews at VIT Pune to induct the IEEE Student Branch leadership and domain teams for Tenure 2026–2027.",
+    description: (
+      <div className="space-y-5">
+        <section className="space-y-3">
+          <h3>About Execom Interviews 2026–2027</h3>
+          <p>
+            The <strong>Execom Interviews 2026–2027</strong> marked the annual
+            induction drive for the Executive Committee of{" "}
+            <strong>IEEE Student Branch VIT Pune</strong>.
+          </p>
+          <p>
+            Candidates applied across technical and non-technical domains and
+            participated in structured panel interviews evaluating technical
+            depth, problem-solving, creativity, and collaborative spirit.
+          </p>
+        </section>
 
-export const PREVIOUS_EVENTS = [
+        <section className="space-y-3">
+          <h3>Domains Evaluated</h3>
+          <ul>
+            <li>
+              <strong>Technical Domains:</strong> Web Development, AI/ML, App
+              Development, Competitive Coding, and Research.
+            </li>
+            <li>
+              <strong>Non-Technical &amp; Operations:</strong> Curation, Design
+              &amp; Media, Public Relations, Sponsorship, and Event Management.
+            </li>
+          </ul>
+        </section>
+      </div>
+    ),
+  },
   {
     id: "gate-smashers",
     title: "Gate Smashers — Varun Singla",

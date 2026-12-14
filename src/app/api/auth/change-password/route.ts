@@ -3,29 +3,21 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import connectDB from "@/lib/db";
 import { User } from "@/models/User";
-import { verifyJWT } from "@/lib/jwt";
+import { getDefaultJwtExpiry, signJWT } from "@/lib/jwt";
+import { getSessionUser } from "@/lib/session";
+import { passwordSchema } from "@/lib/password";
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "Current password is required"),
-  newPassword: z.string().min(8, "New password must be at least 8 characters"),
+  newPassword: passwordSchema,
 });
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("token")?.value;
-
-    if (!token) {
+    const session = await getSessionUser();
+    if (!session) {
       return NextResponse.json(
         { success: false, message: "Unauthorized: Session not found" },
-        { status: 401 }
-      );
-    }
-
-    const payload = await verifyJWT(token);
-    if (!payload || !payload.id) {
-      return NextResponse.json(
-        { success: false, message: "Unauthorized: Invalid session token" },
         { status: 401 }
       );
     }
@@ -43,7 +35,7 @@ export async function POST(request: Request) {
 
     const { currentPassword, newPassword } = validation.data;
 
-    const user = await User.findById(payload.id).select("+password");
+    const user = await User.findById(session.id).select("+password");
     if (!user) {
       return NextResponse.json(
         { success: false, message: "User not found" },
@@ -51,14 +43,6 @@ export async function POST(request: Request) {
       );
     }
 
-    if (user.status !== "ACTIVE") {
-      return NextResponse.json(
-        { success: false, message: "User account is inactive" },
-        { status: 403 }
-      );
-    }
-
-    // Compare current password
     const isMatch = await user.comparePassword(currentPassword);
     if (!isMatch) {
       return NextResponse.json(
@@ -67,9 +51,27 @@ export async function POST(request: Request) {
       );
     }
 
-    // Set new password (will hash on save)
     user.password = newPassword;
     await user.save();
+
+    // Re-issue session so the current browser stays logged in; other sessions are invalidated
+    const token = await signJWT(
+      {
+        id: user._id.toString(),
+        role: user.role,
+        status: user.status,
+      },
+      getDefaultJwtExpiry()
+    );
+
+    const cookieStore = await cookies();
+    cookieStore.set("token", token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+      maxAge: 24 * 60 * 60,
+    });
 
     return NextResponse.json({
       success: true,

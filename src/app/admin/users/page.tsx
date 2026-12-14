@@ -1,23 +1,19 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { 
-  ArrowLeft, 
-  Users, 
-  Shield, 
-  Calendar, 
-  Mail, 
-  KeyRound, 
-  RefreshCw, 
-  Check, 
-  Loader2, 
-  AlertCircle, 
-  CheckCircle2, 
+import {
+  Shield,
+  Calendar,
+  Mail,
+  KeyRound,
+  Check,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
   Send,
   Search,
-  BarChart3
+  RefreshCw,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -33,6 +29,10 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { getProfile, type UserProfile } from "@/services/auth";
+import { AdminShell } from "@/components/admin/admin-shell";
+import { Pagination, paginateItems } from "@/components/ui/pagination";
+
+const PAGE_SIZE = 12;
 
 export default function AdminUsersPage() {
   const router = useRouter();
@@ -40,6 +40,7 @@ export default function AdminUsersPage() {
   const [users, setUsers] = useState<any[]>([]);
   const [filteredUsers, setFilteredUsers] = useState<any[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
 
   // Modal State
@@ -105,6 +106,7 @@ export default function AdminUsersPage() {
         )
       );
     }
+    setPage(1);
   }, [searchQuery, users]);
 
   const generateRandomPassword = () => {
@@ -142,6 +144,17 @@ export default function AdminUsersPage() {
       return;
     }
 
+    // Always set the password in the browser so the API never needs to return secrets
+    let passwordToSet = newPassword.trim();
+    if (actionType === "set_password" && passwordToSet.length < 8) {
+      const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%";
+      passwordToSet = "Ieee#";
+      for (let i = 0; i < 6; i++) {
+        passwordToSet += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      setNewPassword(passwordToSet);
+    }
+
     try {
       const res = await fetch("/api/admin/users/reset-password", {
         method: "POST",
@@ -150,14 +163,17 @@ export default function AdminUsersPage() {
           userId: selectedUser ? selectedUser._id : undefined,
           email: targetEmail,
           action: actionType,
-          newPassword: actionType === "set_password" ? newPassword : undefined,
+          newPassword: actionType === "set_password" ? passwordToSet : undefined,
           notifyUser,
         }),
       });
 
       const data = await res.json();
       if (data.success) {
-        setModalSuccess(data);
+        setModalSuccess({
+          ...data,
+          newPassword: actionType === "set_password" ? passwordToSet : undefined,
+        });
       } else {
         setModalError(data.message || "Failed to update password.");
       }
@@ -187,83 +203,60 @@ export default function AdminUsersPage() {
 
   if (!currentUser || currentUser.role !== "ADMIN") return null;
 
+  const pagedUsers = paginateItems(filteredUsers, page, PAGE_SIZE);
+
   return (
-    <div className="p-6 relative z-10 min-h-[calc(100vh-4rem)]">
-      {/* Header */}
-      <header className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-border/50 mb-8">
-        <div className="flex items-center gap-3">
-          <Link href="/dashboard">
-            <Button variant="outline" size="icon" className="h-9 w-9">
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-          </Link>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight text-foreground uppercase flex items-center gap-2">
-              <Users className="h-5 w-5 text-primary" /> Users & Account Security
-            </h1>
-            <p className="text-xs text-muted-foreground">
-              Manage accounts, view user profiles, and update user passwords by Email ID
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Link href="/admin/interview-analytics">
-            <Button variant="outline" className="flex items-center gap-2 font-semibold">
-              <BarChart3 className="h-4 w-4 text-primary" /> Interview Analytics
-            </Button>
-          </Link>
-          <Button
-            onClick={() => openResetModal()}
-            className="flex items-center gap-2 bg-primary text-primary-foreground font-semibold shadow-lg hover:shadow-primary/20"
-          >
-            <KeyRound className="h-4 w-4" /> Update User Password
-          </Button>
-        </div>
-      </header>
-
-      {/* Main List */}
-      <main className="max-w-6xl mx-auto space-y-6">
-        {/* Search Bar */}
-        <div className="flex items-center gap-3">
+    <AdminShell
+      title="Users & Security"
+      subtitle="Manage accounts and update passwords by email"
+      actions={
+        <Button
+          onClick={() => openResetModal()}
+          size="sm"
+          className="flex items-center gap-2 font-semibold"
+        >
+          <KeyRound className="h-4 w-4" /> Reset Password
+        </Button>
+      }
+    >
+      <main className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
               type="text"
-              placeholder="Search by name, email ID, or role..."
+              placeholder="Search by name, email, or role..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-9 bg-card/40 border-border/60"
             />
           </div>
-          <p className="text-xs text-muted-foreground font-semibold">
-            Showing {filteredUsers.length} of {users.length}
+          <p className="text-xs text-muted-foreground font-semibold shrink-0">
+            {filteredUsers.length} of {users.length} users
           </p>
         </div>
 
         <Card className="border border-border/60 bg-card/40 backdrop-blur-md overflow-hidden">
-          <CardHeader className="pb-3 border-b border-border/40 flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-lg">Registered Accounts ({users.length})</CardTitle>
-              <CardDescription>
-                View registered students and administrators or update credentials directly.
-              </CardDescription>
-            </div>
+          <CardHeader className="pb-3 border-b border-border/40">
+            <CardTitle className="text-base">Registered Accounts</CardTitle>
+            <CardDescription className="text-xs">
+              View accounts or update credentials directly.
+            </CardDescription>
           </CardHeader>
 
           <div className="overflow-x-auto w-full">
-            <table className="w-full text-left text-sm border-collapse">
+            <table className="w-full min-w-[640px] text-left text-sm border-collapse">
               <thead>
                 <tr className="border-b border-border/40 bg-muted/20">
-                  <th className="p-4 text-xs font-bold uppercase tracking-wider text-muted-foreground">User Profile</th>
-                  <th className="p-4 text-xs font-bold uppercase tracking-wider text-muted-foreground text-center">Role</th>
-                  <th className="p-4 text-xs font-bold uppercase tracking-wider text-muted-foreground text-center">Status</th>
-                  <th className="p-4 text-xs font-bold uppercase tracking-wider text-muted-foreground text-center">Joined Date</th>
-                  <th className="p-4 text-xs font-bold uppercase tracking-wider text-muted-foreground text-right">Actions</th>
+                  <th className="p-3 text-xs font-bold uppercase tracking-wider text-muted-foreground">User</th>
+                  <th className="p-3 text-xs font-bold uppercase tracking-wider text-muted-foreground text-center">Role</th>
+                  <th className="p-3 text-xs font-bold uppercase tracking-wider text-muted-foreground text-center hidden sm:table-cell">Status</th>
+                  <th className="p-3 text-xs font-bold uppercase tracking-wider text-muted-foreground text-center hidden md:table-cell">Joined</th>
+                  <th className="p-3 text-xs font-bold uppercase tracking-wider text-muted-foreground text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/30">
-                {filteredUsers.map((u) => {
+                {pagedUsers.map((u) => {
                   const isSelf = u._id === currentUser.id;
                   const dateStr = u.createdAt
                     ? new Date(u.createdAt).toLocaleDateString("en-IN", {
@@ -353,6 +346,12 @@ export default function AdminUsersPage() {
               </tbody>
             </table>
           </div>
+          <Pagination
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={filteredUsers.length}
+            onPageChange={setPage}
+          />
         </Card>
       </main>
 
@@ -399,21 +398,10 @@ export default function AdminUsersPage() {
                 </div>
               )}
 
-              {modalSuccess.otpCode && (
-                <div className="bg-background/80 p-2.5 rounded border border-border flex items-center justify-between">
-                  <div>
-                    <p className="text-[10px] text-muted-foreground uppercase font-bold">OTP Code Dispatched:</p>
-                    <code className="text-sm font-mono font-bold text-primary">{modalSuccess.otpCode}</code>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => handleCopyText(modalSuccess.otpCode)}
-                    className="h-7 text-[11px] gap-1"
-                  >
-                    {copied ? <Check className="h-3 w-3 text-green-400" /> : "Copy"}
-                  </Button>
-                </div>
+              {actionType === "send_otp" && (
+                <p className="text-muted-foreground">
+                  The OTP was emailed to the user and is not shown here.
+                </p>
               )}
             </div>
           )}
@@ -542,6 +530,6 @@ export default function AdminUsersPage() {
           </form>
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminShell>
   );
 }

@@ -11,7 +11,6 @@ import {
   BookOpen,
   Settings,
   ShieldAlert,
-  ArrowRight,
   RefreshCw,
   Trash2,
   CalendarPlus,
@@ -27,25 +26,89 @@ import {
   EyeOff,
   Save,
   Clock,
-  Coffee
+  Coffee,
+  Download,
+  ChevronDown,
+  ChevronUp,
+  FileSpreadsheet,
+  CloudUpload
 } from "lucide-react";
 
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { Pagination, paginateItems } from "@/components/ui/pagination";
+import { AdminShell } from "@/components/admin/admin-shell";
+import { OpexCustomizationPanel } from "@/components/admin/opex-customization-panel";
 import { getProfile, logoutUser, type UserProfile } from "@/services/auth";
+import {
+  DEFAULT_OPEX_SETTINGS,
+  mergeOpexSettings,
+  type OpexSettingsConfig,
+} from "@/lib/recruitment-config";
+
+const PAGE_SIZE = 10;
+
+// Convert UTC ISO string to local YYYY-MM-DDTHH:mm for <input type="datetime-local">
+function toLocalDateTimeInput(isoStr: string): string {
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 interface ApplicantDetails {
   _id: string;
-  fullname: string;
-  email: string;
-  phone_number: string;
-  github?: string;
-  linkedin?: string;
-  branch: string;
-  domain: string[];
+  // Legacy Execom fields
+  fullname?: string;
+  email?: string;
+  phone_number?: string;
+  branch?: string;
+  domain?: string[];
+  whyPart?: string;
+  whyWork?: string;
+  skills?: string;
+  projects?: string;
+  expectations?: string;
+  vagera?: string;
+  // OPEX FY fields
+  fullName?: string;
+  collegeEmail?: string;
+  contactNumber?: string;
+  branchAndDivision?: string;
+  domains?: string[];
+  firstPreference?: string;
+  secondPreference?: string;
+  thirdPreference?: string;
+  aboutAndWhyIeee?: string;
+  skillsForDomain?: string;
+  ideaOrInitiative?: string;
+  additionalThoughts?: string;
+  customAnswers?: Record<string, string>;
+  googleSheetSynced?: boolean;
+  googleSheetSyncedAt?: string | null;
   createdAt: string;
+}
+
+interface SheetsSyncStatus {
+  authStatus: {
+    configured: boolean;
+    mode: "SERVICE_ACCOUNT" | "WEBHOOK" | "OAUTH2" | "NONE";
+    sheetIdConfigured: boolean;
+    serviceAccountEmail?: string;
+    diagnostic?: string;
+  };
+  totalOpex: number;
+  syncedCount: number;
+  unsyncedCount: number;
+  connectionTest?: {
+    ok: boolean;
+    mode: "SERVICE_ACCOUNT" | "WEBHOOK" | "OAUTH2" | "NONE";
+    tabName?: string;
+    error?: string;
+    serviceAccountEmail?: string;
+  };
 }
 
 export default function DashboardPage() {
@@ -55,8 +118,14 @@ export default function DashboardPage() {
 
   // Dynamic tab switcher state
   const [activeTab, setActiveTab] = useState<"overview" | "slots" | "controls" | "events">("overview");
+  const [applicantsPage, setApplicantsPage] = useState(1);
+  const [slotsPage, setSlotsPage] = useState(1);
+  const [eventsPage, setEventsPage] = useState(1);
+  const loadedTabs = React.useRef<Set<string>>(new Set());
 
   // Recruitment Overview Stats
+  const [applicantCollection, setApplicantCollection] = useState<"opex" | "execom">("opex");
+  const [expandedApplicantId, setExpandedApplicantId] = useState<string | null>(null);
   const [applicants, setApplicants] = useState<ApplicantDetails[]>([]);
   const [allSlots, setAllSlots] = useState<any[]>([]);
   const [totalSlots, setTotalSlots] = useState(0);
@@ -92,6 +161,15 @@ export default function DashboardPage() {
   const [bookingEnd, setBookingEnd] = useState("");
   const [whatsappLink, setWhatsappLink] = useState("https://chat.whatsapp.com/EeEkwbw0LvxA0oOIVHIy1w?s=sh&p=i&mlu=0&ilr=0");
   const [tokenAlertEmailEnabled, setTokenAlertEmailEnabled] = useState(true);
+  const [opexSettings, setOpexSettings] = useState<OpexSettingsConfig>({ ...DEFAULT_OPEX_SETTINGS });
+
+  // Google Sheets Auto-Sync States
+  const [sheetsStatus, setSheetsStatus] = useState<SheetsSyncStatus | null>(null);
+  const [sheetsLoading, setSheetsLoading] = useState(false);
+  const [sheetsTesting, setSheetsTesting] = useState(false);
+  const [sheetsSyncing, setSheetsSyncing] = useState(false);
+  const [sheetsMessage, setSheetsMessage] = useState<string | null>(null);
+  const [sheetsError, setSheetsError] = useState<string | null>(null);
 
   const isInitialized = React.useRef(false);
 
@@ -148,6 +226,13 @@ export default function DashboardPage() {
           body: JSON.stringify({ key: "tokenAlertEmail", value: tokenAlertEmailEnabled }),
         });
 
+        // Save OPEX customization settings
+        await fetch("/api/admin/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ key: "opexSettings", value: opexSettings }),
+        });
+
         setConfigsSuccess("Changes auto-saved to database 💾");
       } catch (err) {
         console.error("Auto-save error:", err);
@@ -169,6 +254,7 @@ export default function DashboardPage() {
     bookingEnd,
     whatsappLink,
     tokenAlertEmailEnabled,
+    opexSettings,
   ]);
 
   // Event Manager States
@@ -190,7 +276,7 @@ export default function DashboardPage() {
   const [eventSuccess, setEventSuccess] = useState<string | null>(null);
   const [eventError, setEventError] = useState<string | null>(null);
 
-  // Load Admin User Details
+  // Load Admin User Details (fast path — tab data loads lazily)
   const loadUserData = async () => {
     try {
       const response = await getProfile();
@@ -199,9 +285,6 @@ export default function DashboardPage() {
           router.replace("/profile");
         } else {
           setUser(response.user);
-          await loadRecruitmentData();
-          await loadSystemConfigs();
-          await loadEvents();
         }
       } else {
         router.push("/login");
@@ -213,12 +296,41 @@ export default function DashboardPage() {
     }
   };
 
+  // Lazy-load heavy tab data only when needed
+  useEffect(() => {
+    if (!user || user.role !== "ADMIN") return;
+
+    const loadTab = async () => {
+      if (activeTab === "overview" || activeTab === "slots") {
+        if (!loadedTabs.current.has("recruitment")) {
+          loadedTabs.current.add("recruitment");
+          await loadRecruitmentData();
+        }
+      }
+      if (activeTab === "controls") {
+        if (!loadedTabs.current.has("controls")) {
+          loadedTabs.current.add("controls");
+          await Promise.all([loadSystemConfigs(), loadSheetsSyncStatus()]);
+        }
+      }
+      if (activeTab === "events") {
+        if (!loadedTabs.current.has("events")) {
+          loadedTabs.current.add("events");
+          await loadEvents();
+        }
+      }
+    };
+
+    void loadTab();
+  }, [activeTab, user]);
+
   // Load Recruitment Applicants and Slots
-  const loadRecruitmentData = async () => {
+  const loadRecruitmentData = async (collectionOverride?: "opex" | "execom") => {
+    const targetCollection = collectionOverride || applicantCollection;
     setRecruitmentLoading(true);
     try {
       // 1. Fetch applicants
-      const appRes = await fetch("/api/recruitment/admin/applicants");
+      const appRes = await fetch(`/api/recruitment/admin/applicants?collection=${targetCollection}`);
       const appData = await appRes.json();
       if (appData.success && appData.data) {
         setApplicants(appData.data);
@@ -253,15 +365,15 @@ export default function DashboardPage() {
         if (formDoc && formDoc.value) {
           setFormMode(formDoc.value.mode || "MANUAL");
           setFormIsLive(formDoc.value.isLive !== false);
-          if (formDoc.value.start) setFormStart(new Date(formDoc.value.start).toISOString().slice(0, 16));
-          if (formDoc.value.end) setFormEnd(new Date(formDoc.value.end).toISOString().slice(0, 16));
+          if (formDoc.value.start) setFormStart(toLocalDateTimeInput(formDoc.value.start));
+          if (formDoc.value.end) setFormEnd(toLocalDateTimeInput(formDoc.value.end));
         }
         const bookingDoc = data.configs.find((c: any) => c.key === "slotBooking");
         if (bookingDoc && bookingDoc.value) {
           setBookingMode(bookingDoc.value.mode || "MANUAL");
           setBookingIsLive(bookingDoc.value.isLive !== false);
-          if (bookingDoc.value.start) setBookingStart(new Date(bookingDoc.value.start).toISOString().slice(0, 16));
-          if (bookingDoc.value.end) setBookingEnd(new Date(bookingDoc.value.end).toISOString().slice(0, 16));
+          if (bookingDoc.value.start) setBookingStart(toLocalDateTimeInput(bookingDoc.value.start));
+          if (bookingDoc.value.end) setBookingEnd(toLocalDateTimeInput(bookingDoc.value.end));
         }
         const whatsappDoc = data.configs.find((c: any) => c.key === "whatsappLink");
         if (whatsappDoc && whatsappDoc.value) {
@@ -270,6 +382,10 @@ export default function DashboardPage() {
         const alertEmailDoc = data.configs.find((c: any) => c.key === "tokenAlertEmail");
         if (alertEmailDoc && alertEmailDoc.value !== undefined) {
           setTokenAlertEmailEnabled(alertEmailDoc.value !== false);
+        }
+        const opexDoc = data.configs.find((c: any) => c.key === "opexSettings");
+        if (opexDoc && opexDoc.value) {
+          setOpexSettings(mergeOpexSettings(opexDoc.value));
         }
         setTimeout(() => {
           isInitialized.current = true;
@@ -293,6 +409,98 @@ export default function DashboardPage() {
       }
     } catch (err) {
       console.error("Failed to load events", err);
+    }
+  };
+
+  // Load Google Sheets Auto-Sync Status (optionally running a live connection test)
+  const loadSheetsSyncStatus = async (runTest = false) => {
+    if (runTest) {
+      setSheetsTesting(true);
+    } else {
+      setSheetsLoading(true);
+    }
+    setSheetsError(null);
+    if (runTest) setSheetsMessage(null);
+    try {
+      const res = await fetch(`/api/admin/sync-sheets${runTest ? "?test=1" : ""}`);
+      const data = await res.json();
+      if (data.success) {
+        setSheetsStatus((prev) => ({
+          authStatus: data.authStatus,
+          totalOpex: data.totalOpex ?? 0,
+          syncedCount: data.syncedCount ?? 0,
+          unsyncedCount: data.unsyncedCount ?? 0,
+          connectionTest: runTest ? data.connectionTest : prev?.connectionTest,
+        }));
+        if (runTest && data.connectionTest) {
+          if (data.connectionTest.ok) {
+            setSheetsMessage(
+              `Live connection verified! Target sheet tab: "${data.connectionTest.tabName || "OPEX_Responses"}".`
+            );
+          } else {
+            setSheetsError(
+              data.connectionTest.error || "Google Sheets connection test failed."
+            );
+          }
+        }
+      } else {
+        setSheetsError(data.message || "Failed to load Google Sheets sync status.");
+      }
+    } catch (err) {
+      console.error("Failed to fetch Google Sheets sync status", err);
+      setSheetsError("Network error while checking Google Sheets status.");
+    } finally {
+      if (runTest) {
+        setSheetsTesting(false);
+      } else {
+        setSheetsLoading(false);
+      }
+    }
+  };
+
+  // Trigger One-Click Sync of Unsynced OPEX Rows
+  const handleSyncSheetsNow = async () => {
+    setSheetsSyncing(true);
+    setSheetsMessage(null);
+    setSheetsError(null);
+    try {
+      const res = await fetch("/api/admin/sync-sheets", { method: "POST" });
+      const data = await res.json();
+      if (data.success) {
+        if (data.syncedNow > 0 && (!data.failedCount || data.failedCount === 0)) {
+          setSheetsMessage(
+            `Synced ${data.syncedNow} row${data.syncedNow === 1 ? "" : "s"} to Google Sheets.`
+          );
+        } else if (data.syncedNow > 0 && data.failedCount > 0) {
+          setSheetsMessage(
+            `Synced ${data.syncedNow} row${data.syncedNow === 1 ? "" : "s"} (${data.failedCount} failed).`
+          );
+          if (data.lastError) {
+            setSheetsError(data.lastError);
+          }
+        } else if (data.remainingUnsynced === 0) {
+          setSheetsMessage("All OPEX applications are already synced to Google Sheets.");
+        } else {
+          setSheetsError(
+            data.lastError ||
+              `Unable to sync ${data.failedCount} row(s). Please check Google Sheets credentials and sheet sharing permissions.`
+          );
+        }
+        await loadSheetsSyncStatus(false);
+        if (loadedTabs.current.has("recruitment")) {
+          void loadRecruitmentData();
+        }
+      } else {
+        setSheetsError(data.lastError || data.message || "Failed to sync rows to Google Sheets.");
+        if (data.authStatus) {
+          await loadSheetsSyncStatus(false);
+        }
+      }
+    } catch (err) {
+      console.error("Failed to sync sheets", err);
+      setSheetsError("Network error while syncing rows to Google Sheets.");
+    } finally {
+      setSheetsSyncing(false);
     }
   };
 
@@ -482,8 +690,16 @@ export default function DashboardPage() {
       });
       const alertEmailResData = await resAlertEmail.json();
 
-      if (formResData.success && bookingResData.success && whatsappResData.success && alertEmailResData.success) {
-        setConfigsSuccess("All scheduling system configurations saved successfully.");
+      // Save OPEX customization settings
+      const resOpex = await fetch("/api/admin/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key: "opexSettings", value: opexSettings }),
+      });
+      const opexResData = await resOpex.json();
+
+      if (formResData.success && bookingResData.success && whatsappResData.success && alertEmailResData.success && opexResData.success) {
+        setConfigsSuccess("All recruitment & customization settings saved successfully.");
       } else {
         setConfigsError("One or more configurations failed to update.");
       }
@@ -580,63 +796,54 @@ export default function DashboardPage() {
 
   if (!user || user.role !== "ADMIN") return null;
 
-  return (
-    <div className="p-6 relative z-10 min-h-[calc(100vh-4rem)]">
-      {/* Top Banner Navigation */}
-      <header className="max-w-6xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between pb-6 border-b border-border/50 mb-6 gap-4">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight text-foreground uppercase flex items-center gap-2">
-            <ShieldAlert className="h-5 w-5 text-primary" /> Club CMS Portal & Admin Console
-          </h1>
-          <p className="text-xs text-muted-foreground">Logged in: {user.name} ({user.email})</p>
-        </div>
+  const pagedApplicants = paginateItems(applicants, applicantsPage, PAGE_SIZE);
+  const pagedSlots = paginateItems(allSlots, slotsPage, PAGE_SIZE);
+  const pagedEvents = paginateItems(allEvents, eventsPage, PAGE_SIZE);
 
-        <div className="flex items-center gap-3 flex-wrap">
+  return (
+    <AdminShell
+      title="Club CMS Portal"
+      subtitle={`Logged in as ${user.name} (${user.email})`}
+      actions={
+        <>
           <Link href="/profile">
             <Button variant="outline" size="sm" className="gap-2 text-xs">
-              <User className="h-3.5 w-3.5" /> Profile Setup
+              <User className="h-3.5 w-3.5" /> Profile
             </Button>
           </Link>
-
-          <Link href="/admin/users">
-            <Button variant="outline" size="sm" className="gap-2 text-xs">
-              <Users className="h-3.5 w-3.5" /> Users List
-            </Button>
-          </Link>
-
           <Button variant="destructive" size="sm" onClick={handleLogout} className="gap-2 text-xs">
             <LogOut className="h-3.5 w-3.5" /> Log out
           </Button>
-        </div>
-      </header>
-
-      {/* Sleek Tabs Navigation bar */}
-      <div className="max-w-6xl mx-auto flex gap-2 border-b border-border/40 pb-3 mb-6 overflow-x-auto">
+        </>
+      }
+    >
+      {/* Tabs */}
+      <div className="flex gap-2 border-b border-border/40 pb-3 mb-6 overflow-x-auto -mx-1 px-1">
         {[
-          { id: "overview", label: "Overview & Applicants", icon: ListFilter },
-          { id: "slots", label: "Interview Slots", icon: CalendarPlus },
-          { id: "controls", label: "Control Center", icon: Settings },
-          { id: "events", label: "Event Manager", icon: BookOpen }
+          { id: "overview", label: "Applicants", icon: ListFilter },
+          { id: "slots", label: "Slots", icon: CalendarPlus },
+          { id: "controls", label: "Controls", icon: Settings },
+          { id: "events", label: "Events", icon: BookOpen },
         ].map((t) => {
           const Icon = t.icon;
           return (
             <button
               key={t.id}
-              onClick={() => setActiveTab(t.id as any)}
-              className={`flex items-center gap-2 px-4 py-2 text-xs font-bold uppercase rounded-lg border transition-all shrink-0 ${activeTab === t.id
-                ? "bg-primary text-black border-primary font-bold shadow-md shadow-primary/20"
-                : "bg-card/40 text-muted-foreground border-border hover:text-foreground hover:bg-muted/10"
-                }`}
+              onClick={() => setActiveTab(t.id as typeof activeTab)}
+              className={`flex items-center gap-2 px-3 sm:px-4 py-2 text-xs font-bold uppercase rounded-lg border transition-all shrink-0 ${
+                activeTab === t.id
+                  ? "bg-primary text-primary-foreground border-primary shadow-md shadow-primary/20"
+                  : "bg-card/40 text-muted-foreground border-border hover:text-foreground hover:bg-muted/10"
+              }`}
             >
               <Icon className="h-4 w-4" />
-              {t.label}
+              <span className="whitespace-nowrap">{t.label}</span>
             </button>
           );
         })}
       </div>
 
-      {/* Main Container */}
-      <main className="max-w-6xl mx-auto space-y-6">
+      <main className="space-y-6">
 
         {/* TAB 1: OVERVIEW & APPLICANTS */}
         {activeTab === "overview" && (
@@ -659,73 +866,361 @@ export default function DashboardPage() {
 
             {/* Applicants Table */}
             <Card className="border border-border/60 bg-card/40 backdrop-blur-md overflow-hidden">
-              <CardHeader className="pb-3 border-b border-border/40 flex flex-row items-center justify-between">
+              <CardHeader className="pb-3 border-b border-border/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-base flex items-center gap-1.5 font-bold uppercase text-foreground">
-                    <ListFilter className="h-4 w-4 text-primary" /> Application Submissions
+                    <ListFilter className="h-4 w-4 text-primary" />{" "}
+                    {applicantCollection === "opex" ? "OPEX FY Applications" : "Execom Archive Applications"}
                   </CardTitle>
-                  <CardDescription className="text-xs">Candidates who submitted their Execom interview questionnaires.</CardDescription>
+                  <CardDescription className="text-xs">
+                    {applicantCollection === "opex"
+                      ? "First Year (FY) OPEX volunteer submissions stored in opex_applications."
+                      : "Historical Execom recruitment submissions stored in interviews."}
+                  </CardDescription>
                 </div>
-                <Button variant="outline" size="icon" onClick={loadRecruitmentData} disabled={recruitmentLoading} className="h-8 w-8">
-                  <RefreshCw className={`h-4 w-4 ${recruitmentLoading ? "animate-spin" : ""}`} />
-                </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded-lg border border-border/60 bg-background/60 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApplicantCollection("opex");
+                        setApplicantsPage(1);
+                        setExpandedApplicantId(null);
+                        void loadRecruitmentData("opex");
+                      }}
+                      className={`px-2.5 py-1 text-[10px] font-bold uppercase rounded-md transition-colors ${
+                        applicantCollection === "opex"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      OPEX FY
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApplicantCollection("execom");
+                        setApplicantsPage(1);
+                        setExpandedApplicantId(null);
+                        void loadRecruitmentData("execom");
+                      }}
+                      className={`px-2.5 py-1 text-[10px] font-bold uppercase rounded-md transition-colors ${
+                        applicantCollection === "execom"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Execom Archive
+                    </button>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={applicants.length === 0}
+                    onClick={() => {
+                      const escapeCsv = (val: unknown) =>
+                        `"${String(val ?? "").replace(/"/g, '""')}"`;
+                      const headers =
+                        applicantCollection === "opex"
+                          ? [
+                              "Submitted At",
+                              "Full Name",
+                              "Branch",
+                              "Contact Number",
+                              "College Email",
+                              "Domains",
+                              "1st Preference",
+                              "2nd Preference",
+                              "3rd Preference",
+                              "About & Why IEEE",
+                              "Skills for Domain",
+                              "Idea / Initiative",
+                              "Additional Thoughts",
+                              "Google Sheet Synced",
+                            ]
+                          : ["Submitted At", "Full Name", "Email", "Phone", "Branch", "Domains"];
+                      const rows = applicants.map((a) =>
+                        applicantCollection === "opex"
+                          ? [
+                              new Date(a.createdAt).toLocaleString("en-IN"),
+                              a.fullName,
+                              a.branch || a.branchAndDivision || "",
+                              a.contactNumber,
+                              a.collegeEmail,
+                              (a.domains || []).join("; "),
+                              a.firstPreference,
+                              a.secondPreference,
+                              a.thirdPreference,
+                              a.aboutAndWhyIeee,
+                              a.skillsForDomain,
+                              a.ideaOrInitiative,
+                              a.additionalThoughts,
+                              a.googleSheetSynced ? "Synced" : "Pending",
+                            ]
+                          : [
+                              new Date(a.createdAt).toLocaleString("en-IN"),
+                              a.fullname,
+                              a.email,
+                              a.phone_number,
+                              a.branch,
+                              (a.domain || []).join("; "),
+                            ]
+                      );
+                      const csv = [headers, ...rows]
+                        .map((r) => r.map(escapeCsv).join(","))
+                        .join("\n");
+                      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                      const url = URL.createObjectURL(blob);
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = `${applicantCollection}_applicants_${new Date().toISOString().slice(0, 10)}.csv`;
+                      link.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="h-8 text-[11px] gap-1.5"
+                  >
+                    <Download className="h-3.5 w-3.5" /> CSV
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => {
+                      loadedTabs.current.delete("recruitment");
+                      setApplicantsPage(1);
+                      void loadRecruitmentData().then(() => loadedTabs.current.add("recruitment"));
+                    }}
+                    disabled={recruitmentLoading}
+                    className="h-8 w-8"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${recruitmentLoading ? "animate-spin" : ""}`} />
+                  </Button>
+                </div>
               </CardHeader>
               <div className="overflow-x-auto w-full text-xs">
-                <table className="w-full text-left border-collapse">
+                <table className="w-full min-w-[540px] text-left border-collapse">
                   <thead>
                     <tr className="border-b border-border/40 bg-muted/20">
-                      <th className="p-3.5 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Candidate Profile</th>
-                      <th className="p-3.5 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Branch Details</th>
-                      <th className="p-3.5 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Applied Domains</th>
-                      <th className="p-3.5 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Submitted On</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Candidate</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider hidden sm:table-cell">Branch</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Domains & Preferences</th>
+                      {applicantCollection === "opex" && (
+                        <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider hidden lg:table-cell text-center">
+                          Sheet Sync
+                        </th>
+                      )}
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider hidden md:table-cell">Submitted</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-right">Details</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/30">
-                    {applicants.length === 0 ? (
+                    {recruitmentLoading && applicants.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className="p-8 text-center text-muted-foreground font-semibold">
-                          No candidate questionnaires submitted yet.
+                        <td colSpan={applicantCollection === "opex" ? 6 : 5} className="p-8 text-center text-muted-foreground font-semibold">
+                          <Loader2 className="h-5 w-5 animate-spin inline-block mr-2" />
+                          Loading applicants…
+                        </td>
+                      </tr>
+                    ) : applicants.length === 0 ? (
+                      <tr>
+                        <td colSpan={applicantCollection === "opex" ? 6 : 5} className="p-8 text-center text-muted-foreground font-semibold">
+                          No candidate applications submitted yet.
                         </td>
                       </tr>
                     ) : (
-                      applicants.map((app) => (
-                        <tr key={app._id} className="hover:bg-muted/10 transition-colors">
-                          <td className="p-3.5">
-                            <p className="font-bold text-foreground text-sm">{app.fullname}</p>
-                            <p className="text-[10px] text-muted-foreground font-mono">{app.email}</p>
-                            <p className="text-[10px] text-primary mt-1">{app.phone_number}</p>
-                            <div className="flex gap-3 mt-1.5">
-                              {app.github && (
-                                <a href={app.github.startsWith("http") ? app.github : `https://${app.github}`} target="_blank" rel="noopener noreferrer" className="text-[10px] text-primary hover:underline font-semibold bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded">
-                                  GitHub
-                                </a>
+                      pagedApplicants.map((app) => {
+                        const displayName = app.fullName || app.fullname || "N/A";
+                        const displayEmail = app.collegeEmail || app.email || "";
+                        const displayPhone = app.contactNumber || app.phone_number || "";
+                        const displayBranch = app.branch || app.branchAndDivision || "—";
+                        const displayDomains = app.domains || app.domain || [];
+                        const isExpanded = expandedApplicantId === app._id;
+
+                        return (
+                          <React.Fragment key={app._id}>
+                            <tr className="hover:bg-muted/10 transition-colors">
+                              <td className="p-3">
+                                <p className="font-bold text-foreground text-sm">{displayName}</p>
+                                <p className="text-[10px] text-muted-foreground font-mono break-all">{displayEmail}</p>
+                                <p className="text-[10px] text-primary mt-1">{displayPhone}</p>
+                                <p className="text-[10px] text-muted-foreground mt-1 sm:hidden break-words">{displayBranch}</p>
+                                {applicantCollection === "opex" && (
+                                  <div className="mt-1.5 lg:hidden">
+                                    <span
+                                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                                        app.googleSheetSynced
+                                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
+                                          : "bg-amber-500/10 text-amber-400 border-amber-500/25"
+                                      }`}
+                                    >
+                                      {app.googleSheetSynced ? "Synced" : "Pending"}
+                                    </span>
+                                  </div>
+                                )}
+                              </td>
+                              <td className="p-3 font-medium text-foreground text-xs sm:text-sm leading-relaxed hidden sm:table-cell max-w-[260px] break-words">
+                                {displayBranch}
+                              </td>
+                              <td className="p-3 space-y-1.5">
+                                <div className="flex flex-wrap gap-1">
+                                  {displayDomains.map((d) => (
+                                    <span
+                                      key={d}
+                                      className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[9px] border border-primary/10 font-bold uppercase tracking-wider"
+                                    >
+                                      {d}
+                                    </span>
+                                  ))}
+                                </div>
+                                {(app.firstPreference || app.secondPreference || app.thirdPreference) && (
+                                  <div className="text-[10px] text-muted-foreground flex flex-wrap gap-x-2 gap-y-0.5">
+                                    {app.firstPreference && (
+                                      <span>
+                                        <strong className="text-foreground">1st:</strong> {app.firstPreference}
+                                      </span>
+                                    )}
+                                    {app.secondPreference && (
+                                      <span>
+                                        <strong className="text-foreground">2nd:</strong> {app.secondPreference}
+                                      </span>
+                                    )}
+                                    {app.thirdPreference && (
+                                      <span>
+                                        <strong className="text-foreground">3rd:</strong> {app.thirdPreference}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                              {applicantCollection === "opex" && (
+                                <td className="p-3 hidden lg:table-cell text-center">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                      app.googleSheetSynced
+                                        ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
+                                        : "bg-amber-500/10 text-amber-400 border-amber-500/25"
+                                    }`}
+                                  >
+                                    {app.googleSheetSynced ? "Synced" : "Pending"}
+                                  </span>
+                                </td>
                               )}
-                              {app.linkedin && (
-                                <a href={app.linkedin.startsWith("http") ? app.linkedin : `https://${app.linkedin}`} target="_blank" rel="noopener noreferrer" className="text-[10px] text-primary hover:underline font-semibold bg-primary/10 border border-primary/20 px-1.5 py-0.5 rounded">
-                                  LinkedIn
-                                </a>
-                              )}
-                            </div>
-                          </td>
-                          <td className="p-3.5 font-medium text-foreground text-sm leading-relaxed">{app.branch}</td>
-                          <td className="p-3.5">
-                            <div className="flex flex-wrap gap-1">
-                              {app.domain.map((d) => (
-                                <span key={d} className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[9px] border border-primary/10 font-bold uppercase tracking-wider">
-                                  {d}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="p-3.5 text-muted-foreground font-mono text-[10px]">
-                            {new Date(app.createdAt).toLocaleDateString("en-IN")} at {new Date(app.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                          </td>
-                        </tr>
-                      ))
+                              <td className="p-3 text-muted-foreground font-mono text-[10px] hidden md:table-cell whitespace-nowrap">
+                                {new Date(app.createdAt).toLocaleDateString("en-IN")}
+                              </td>
+                              <td className="p-3 text-right">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() =>
+                                    setExpandedApplicantId(isExpanded ? null : app._id)
+                                  }
+                                  className="h-7 px-2 text-[10px] gap-1"
+                                >
+                                  {isExpanded ? (
+                                    <>
+                                      Hide <ChevronUp className="h-3 w-3" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      View <ChevronDown className="h-3 w-3" />
+                                    </>
+                                  )}
+                                </Button>
+                              </td>
+                            </tr>
+                            {isExpanded && (
+                              <tr className="bg-muted/10">
+                                <td colSpan={applicantCollection === "opex" ? 6 : 5} className="p-3 sm:p-4">
+                                  {applicantCollection === "opex" ? (
+                                    <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                                      <div className="p-3 rounded-lg border border-border/40 bg-background/50 space-y-1">
+                                        <p className="text-[10px] font-bold uppercase text-primary">
+                                          1. About & Why IEEE
+                                        </p>
+                                        <p className="text-foreground whitespace-pre-wrap leading-relaxed">
+                                          {app.aboutAndWhyIeee || "—"}
+                                        </p>
+                                      </div>
+                                      <div className="p-3 rounded-lg border border-border/40 bg-background/50 space-y-1">
+                                        <p className="text-[10px] font-bold uppercase text-primary">
+                                          2. Skills / Qualities for Preferred Domain
+                                        </p>
+                                        <p className="text-foreground whitespace-pre-wrap leading-relaxed">
+                                          {app.skillsForDomain || "—"}
+                                        </p>
+                                      </div>
+                                      <div className="p-3 rounded-lg border border-border/40 bg-background/50 space-y-1">
+                                        <p className="text-[10px] font-bold uppercase text-primary">
+                                          3. Idea / Initiative for IEEE
+                                        </p>
+                                        <p className="text-foreground whitespace-pre-wrap leading-relaxed">
+                                          {app.ideaOrInitiative || "—"}
+                                        </p>
+                                      </div>
+                                      <div className="p-3 rounded-lg border border-border/40 bg-background/50 space-y-1">
+                                        <p className="text-[10px] font-bold uppercase text-primary">
+                                          4. Additional Thoughts / Questions
+                                        </p>
+                                        <p className="text-foreground whitespace-pre-wrap leading-relaxed">
+                                          {app.additionalThoughts || "—"}
+                                        </p>
+                                      </div>
+                                      {app.customAnswers &&
+                                        Object.keys(app.customAnswers).length > 0 && (
+                                          <div className="sm:col-span-2 p-3 rounded-lg border border-border/40 bg-background/50 space-y-1.5">
+                                            <p className="text-[10px] font-bold uppercase text-primary">
+                                              Custom Question Responses
+                                            </p>
+                                            {Object.entries(app.customAnswers).map(([k, v]) => (
+                                              <p key={k} className="text-foreground">
+                                                <span className="font-mono text-[10px] text-muted-foreground mr-1.5">
+                                                  {k}:
+                                                </span>
+                                                {v || "—"}
+                                              </p>
+                                            ))}
+                                          </div>
+                                        )}
+                                    </div>
+                                  ) : (
+                                    <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                                      <div className="p-3 rounded-lg border border-border/40 bg-background/50 space-y-1">
+                                        <p className="text-[10px] font-bold uppercase text-primary">Why Join IEEE</p>
+                                        <p className="text-foreground whitespace-pre-wrap">{app.whyPart || "—"}</p>
+                                      </div>
+                                      <div className="p-3 rounded-lg border border-border/40 bg-background/50 space-y-1">
+                                        <p className="text-[10px] font-bold uppercase text-primary">Why Selected Domains</p>
+                                        <p className="text-foreground whitespace-pre-wrap">{app.whyWork || "—"}</p>
+                                      </div>
+                                      <div className="p-3 rounded-lg border border-border/40 bg-background/50 space-y-1">
+                                        <p className="text-[10px] font-bold uppercase text-primary">Skills</p>
+                                        <p className="text-foreground whitespace-pre-wrap">{app.skills || "—"}</p>
+                                      </div>
+                                      <div className="p-3 rounded-lg border border-border/40 bg-background/50 space-y-1">
+                                        <p className="text-[10px] font-bold uppercase text-primary">Projects / Extra</p>
+                                        <p className="text-foreground whitespace-pre-wrap">
+                                          {[app.projects, app.expectations, app.vagera].filter(Boolean).join("\n\n") || "—"}
+                                        </p>
+                                      </div>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                page={applicantsPage}
+                pageSize={PAGE_SIZE}
+                total={applicants.length}
+                onPageChange={setApplicantsPage}
+              />
             </Card>
           </div>
         )}
@@ -758,7 +1253,7 @@ export default function DashboardPage() {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1">
                         <Label htmlFor="startDate" className="text-xs">Start Date</Label>
                         <Input
@@ -785,7 +1280,7 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1">
                         <Label htmlFor="startTime" className="text-xs">Start Time</Label>
                         <Input
@@ -812,7 +1307,7 @@ export default function DashboardPage() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div className="space-y-1">
                         <Label htmlFor="duration" className="text-xs">Slot Duration (mins)</Label>
                         <Input
@@ -894,7 +1389,7 @@ export default function DashboardPage() {
                         <div className="space-y-2 max-h-[140px] overflow-y-auto pr-1">
                           {breaks.map((brk, idx) => (
                             <div key={idx} className="flex items-center gap-2 bg-muted/30 p-1.5 rounded-lg border border-border/20">
-                              <div className="flex-1 grid grid-cols-2 gap-2">
+                              <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2">
                                 <div className="flex items-center gap-1 bg-background px-1.5 py-0.5 rounded border border-border/20">
                                   <span className="text-[9px] text-muted-foreground uppercase">Start</span>
                                   <input
@@ -967,14 +1462,14 @@ export default function DashboardPage() {
                 <CardDescription className="text-xs">Disable/enable visibility or modify capacity limits of individual slots.</CardDescription>
               </CardHeader>
 
-              <div className="overflow-y-auto max-h-[620px] w-full text-xs">
-                <table className="w-full text-left border-collapse">
+              <div className="overflow-x-auto w-full text-xs">
+                <table className="w-full min-w-[720px] text-left border-collapse">
                   <thead>
                     <tr className="border-b border-border/40 bg-muted/20">
                       <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Slot Time Block</th>
-                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Booked Users</th>
-                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Max Capacity</th>
-                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Status Visibility</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Booked</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Max</th>
+                      <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-center">Status</th>
                       <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider text-right">Action</th>
                     </tr>
                   </thead>
@@ -986,7 +1481,7 @@ export default function DashboardPage() {
                         </td>
                       </tr>
                     ) : (
-                      allSlots.map((slot) => {
+                      pagedSlots.map((slot) => {
                         const dateStr = new Date(slot.dateTime).toLocaleDateString("en-IN", {
                           weekday: "short",
                           day: "numeric",
@@ -1053,245 +1548,475 @@ export default function DashboardPage() {
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                page={slotsPage}
+                pageSize={PAGE_SIZE}
+                total={allSlots.length}
+                onPageChange={setSlotsPage}
+              />
             </Card>
           </div>
         )}
 
-        {/* TAB 3: CONTROL CENTER (SCHEDULING TIMELINES) */}
+        {/* TAB 3: CONTROL CENTER (SCHEDULING TIMELINES, GOOGLE SHEETS SYNC & OPEX CUSTOMIZATION) */}
         {activeTab === "controls" && (
-          <div className="max-w-3xl mx-auto space-y-6">
-            <Card className="border border-border/60 bg-card/40 backdrop-blur-md">
-              <CardHeader className="pb-3 border-b border-border/40">
-                <CardTitle className="text-base flex items-center gap-2 uppercase font-bold text-foreground">
-                  <Clock className="h-5 w-5 text-primary" /> Active Timeline Controls
-                </CardTitle>
-                <CardDescription className="text-xs">Configure manual start/stop override or automatic date-time schedules for candidates form and slot booking.</CardDescription>
-              </CardHeader>
-              <CardContent className="p-6 space-y-6">
-
+          <div className="space-y-6">
+            {(configsSuccess || configsError) && (
+              <div className="space-y-2">
                 {configsSuccess && (
                   <div className="flex items-center gap-2.5 p-3 rounded-lg border border-green-500/25 bg-green-500/10 text-xs text-green-400">
                     <CheckCircle2 className="h-4 w-4 shrink-0" />
                     <span>{configsSuccess}</span>
                   </div>
                 )}
-
                 {configsError && (
                   <div className="flex items-center gap-2.5 p-3 rounded-lg border border-destructive/20 bg-destructive/10 text-xs text-destructive-foreground">
                     <AlertCircle className="h-4 w-4 shrink-0" />
                     <span>{configsError}</span>
                   </div>
                 )}
+              </div>
+            )}
 
-                {/* 1. Interview Questionnaire Section */}
-                <div className="border border-border/40 rounded-xl p-4 bg-muted/5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-border/20 pb-3">
-                    <h3 className="font-bold text-sm text-foreground uppercase tracking-wider">Interview Questionnaire Form</h3>
-                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${formIsLive ? "bg-green-500/10 text-green-400 border-green-500/20" : "bg-destructive/10 text-destructive border-destructive/20"}`}>
-                      {formIsLive ? "LIVE ENABLED" : "STOPPED / CLOSED"}
-                    </span>
-                  </div>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
+              {/* LEFT COLUMN: Timelines, WhatsApp, Alerts & Google Sheets Auto-Sync */}
+              <div className="space-y-6 min-w-0">
+                <Card className="border border-border/60 bg-card/40 backdrop-blur-md">
+                  <CardHeader className="p-4 sm:p-6 pb-3 border-b border-border/40">
+                    <CardTitle className="text-base flex items-center gap-2 uppercase font-bold text-foreground">
+                      <Clock className="h-5 w-5 text-primary shrink-0" /> Active Timeline Controls
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Configure manual start/stop override or automatic date-time schedules for candidate form and slot booking.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-4 sm:p-6 space-y-5">
+                    {/* 1. Interview Questionnaire Section */}
+                    <div className="border border-border/40 rounded-xl p-3.5 sm:p-4 bg-muted/5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/20 pb-3">
+                        <h3 className="font-bold text-xs sm:text-sm text-foreground uppercase tracking-wider">
+                          Interview Questionnaire Form
+                        </h3>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                            formIsLive
+                              ? "bg-green-500/10 text-green-400 border-green-500/20"
+                              : "bg-destructive/10 text-destructive border-destructive/20"
+                          }`}
+                        >
+                          {formIsLive ? "LIVE ENABLED" : "STOPPED / CLOSED"}
+                        </span>
+                      </div>
 
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label className="text-xs">Status Control Mode</Label>
-                      <select
-                        value={formMode}
-                        onChange={(e) => setFormMode(e.target.value as any)}
-                        className="flex h-13 w-full rounded-md border border-border bg-background px-3 py-1 text-xs font-semibold focus-visible:outline-none"
-                      >
-                        <option value="MANUAL">MANUAL OVERRIDE</option>
-                        <option value="AUTOMATIC">AUTOMATIC SCHEDULE</option>
-                      </select>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Status Control Mode</Label>
+                          <select
+                            value={formMode}
+                            onChange={(e) => setFormMode(e.target.value as "MANUAL" | "AUTOMATIC")}
+                            className="flex h-10 w-full rounded-md border border-border bg-background px-3 py-1 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <option value="MANUAL">MANUAL OVERRIDE</option>
+                            <option value="AUTOMATIC">AUTOMATIC SCHEDULE</option>
+                          </select>
+                        </div>
+
+                        {formMode === "MANUAL" ? (
+                          <div className="space-y-1.5">
+                            <Label className="text-xs">Live Status Switch</Label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <Button
+                                type="button"
+                                variant={formIsLive ? "default" : "outline"}
+                                size="sm"
+                                onClick={() => setFormIsLive(true)}
+                                className="flex-1 h-10 text-xs"
+                              >
+                                Start Submissions
+                              </Button>
+                              <Button
+                                type="button"
+                                variant={!formIsLive ? "destructive" : "outline"}
+                                size="sm"
+                                onClick={() => setFormIsLive(false)}
+                                className="flex-1 h-10 text-xs"
+                              >
+                                Stop Submissions
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <Label className="text-[10px]">Start Time</Label>
+                              <Input
+                                type="datetime-local"
+                                value={formStart}
+                                onChange={(e) => setFormStart(e.target.value)}
+                                className="h-10 text-xs px-2"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-[10px]">End Time</Label>
+                              <Input
+                                type="datetime-local"
+                                value={formEnd}
+                                onChange={(e) => setFormEnd(e.target.value)}
+                                className="h-10 text-xs px-2"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     </div>
 
-                    {formMode === "MANUAL" ? (
-                      <div className="space-y-1.5">
-                        <Label className="text-xs">Live Status Switch</Label>
-                        <div className="flex gap-2">
-                          <Button
-                            type="button"
-                            variant={formIsLive ? "default" : "outline"}
-                            size="sm"
-                            onClick={() => setFormIsLive(true)}
-                            className="flex-1 text-xs"
-                          >
-                            Start Submissions
-                          </Button>
-                          <Button
-                            type="button"
-                            variant={!formIsLive ? "destructive" : "outline"}
-                            size="sm"
-                            onClick={() => setFormIsLive(false)}
-                            className="flex-1 text-xs"
-                          >
-                            Stop Submissions
-                          </Button>
-                        </div>
+                    {/* 2. Slot Booking Section */}
+                    <div className="border border-border/40 rounded-xl p-3.5 sm:p-4 bg-muted/5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/20 pb-3">
+                        <h3 className="font-bold text-xs sm:text-sm text-foreground uppercase tracking-wider">
+                          Interview Slot Booking Portal
+                        </h3>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                            bookingIsLive
+                              ? "bg-green-500/10 text-green-400 border-green-500/20"
+                              : "bg-destructive/10 text-destructive border-destructive/20"
+                          }`}
+                        >
+                          {bookingIsLive ? "LIVE ENABLED" : "STOPPED / CLOSED"}
+                        </span>
                       </div>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <Label className="text-[10px]">Start Time</Label>
-                          <Input
-                            type="datetime-local"
-                            value={formStart}
-                            onChange={(e) => setFormStart(e.target.value)}
-                            className="h-9 text-xs px-2"
-                          />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs">Status Control Mode</Label>
+                          <select
+                            value={bookingMode}
+                            onChange={(e) => setBookingMode(e.target.value as "MANUAL" | "AUTOMATIC")}
+                            className="flex h-10 w-full rounded-md border border-border bg-background px-3 py-1 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <option value="MANUAL">MANUAL OVERRIDE</option>
+                            <option value="AUTOMATIC">AUTOMATIC SCHEDULE</option>
+                          </select>
                         </div>
-                        <div className="space-y-1">
-                          <Label className="text-[10px]">End Time</Label>
-                          <Input
-                            type="datetime-local"
-                            value={formEnd}
-                            onChange={(e) => setFormEnd(e.target.value)}
-                            className="h-9 text-xs px-2"
-                          />
-                        </div>
+
+                        {bookingMode === "MANUAL" ? (
+                          <div className="space-y-1.5">
+                            <Label className="text-xs">Live Status Switch</Label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <Button
+                                type="button"
+                                variant={bookingIsLive ? "default" : "outline"}
+                                size="sm"
+                                onClick={() => setBookingIsLive(true)}
+                                className="flex-1 h-10 text-xs"
+                              >
+                                Open Booking
+                              </Button>
+                              <Button
+                                type="button"
+                                variant={!bookingIsLive ? "destructive" : "outline"}
+                                size="sm"
+                                onClick={() => setBookingIsLive(false)}
+                                className="flex-1 h-10 text-xs"
+                              >
+                                Close Booking
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div className="space-y-1">
+                              <Label className="text-[10px]">Start Time</Label>
+                              <Input
+                                type="datetime-local"
+                                value={bookingStart}
+                                onChange={(e) => setBookingStart(e.target.value)}
+                                className="h-10 text-xs px-2"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-[10px]">End Time</Label>
+                              <Input
+                                type="datetime-local"
+                                value={bookingEnd}
+                                onChange={(e) => setBookingEnd(e.target.value)}
+                                className="h-10 text-xs px-2"
+                              />
+                            </div>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. Slot Booking Section */}
-                <div className="border border-border/40 rounded-xl p-4 bg-muted/5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-border/20 pb-3">
-                    <h3 className="font-bold text-sm text-foreground uppercase tracking-wider">Interview Slot Booking Portal</h3>
-                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${bookingIsLive ? "bg-green-500/10 text-green-400 border-green-500/20" : "bg-destructive/10 text-destructive border-destructive/20"}`}>
-                      {bookingIsLive ? "LIVE ENABLED" : "STOPPED / CLOSED"}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label className="text-xs">Status Control Mode</Label>
-                      <select
-                        value={bookingMode}
-                        onChange={(e) => setBookingMode(e.target.value as any)}
-                        className="flex h-13 w-full rounded-md border border-border bg-background px-3 py-1 text-xs font-semibold focus-visible:outline-none"
-                      >
-                        <option value="MANUAL">MANUAL OVERRIDE</option>
-                        <option value="AUTOMATIC">AUTOMATIC SCHEDULE</option>
-                      </select>
                     </div>
 
-                    {bookingMode === "MANUAL" ? (
+                    {/* 3. WhatsApp Group Link Section */}
+                    <div className="border border-border/40 rounded-xl p-3.5 sm:p-4 bg-muted/5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/20 pb-3">
+                        <h3 className="font-bold text-xs sm:text-sm text-foreground uppercase tracking-wider">
+                          Candidate WhatsApp Group
+                        </h3>
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-bold border bg-primary/10 text-primary border-primary/20">
+                          DYNAMIC URL
+                        </span>
+                      </div>
                       <div className="space-y-1.5">
-                        <Label className="text-xs">Live Status Switch</Label>
-                        <div className="flex gap-2">
+                        <Label htmlFor="whatsappLink" className="text-xs">
+                          Join Group Link
+                        </Label>
+                        <Input
+                          id="whatsappLink"
+                          type="url"
+                          placeholder="https://chat.whatsapp.com/..."
+                          value={whatsappLink}
+                          onChange={(e) => setWhatsappLink(e.target.value)}
+                          disabled={configsLoading}
+                          className="h-9 text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    {/* 4. Google Refresh Token Expired Email Alert Section */}
+                    <div className="border border-border/40 rounded-xl p-3.5 sm:p-4 bg-muted/5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/20 pb-3">
+                        <h3 className="font-bold text-xs sm:text-sm text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                          <ShieldAlert className="h-4 w-4 text-amber-500 shrink-0" /> Refresh Token Expiry Email Alert
+                        </h3>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${
+                            tokenAlertEmailEnabled
+                              ? "bg-green-500/10 text-green-400 border-green-500/20"
+                              : "bg-destructive/10 text-destructive border-destructive/20"
+                          }`}
+                        >
+                          {tokenAlertEmailEnabled ? "SENDING ENABLED" : "SENDING STOPPED"}
+                        </span>
+                      </div>
+                      <div className="space-y-2.5">
+                        <p className="text-xs text-muted-foreground leading-relaxed break-words">
+                          Controls whether automated system email notifications with subject{" "}
+                          <code className="bg-muted px-1.5 py-0.5 rounded text-[11px] font-bold text-foreground break-all">
+                            &quot;🚨 URGENT: IEEE VIT Pune Google Refresh Token Expired&quot;
+                          </code>{" "}
+                          are sent to administrators when legacy OAuth2 tokens expire.
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2 pt-1">
                           <Button
                             type="button"
-                            variant={bookingIsLive ? "default" : "outline"}
+                            variant={tokenAlertEmailEnabled ? "default" : "outline"}
                             size="sm"
-                            onClick={() => setBookingIsLive(true)}
-                            className="flex-1 text-xs"
+                            onClick={() => setTokenAlertEmailEnabled(true)}
+                            className="flex-1 h-9 text-xs font-bold"
                           >
-                            Open Booking
+                            Start Sending Alert Emails
                           </Button>
                           <Button
                             type="button"
-                            variant={!bookingIsLive ? "destructive" : "outline"}
+                            variant={!tokenAlertEmailEnabled ? "destructive" : "outline"}
                             size="sm"
-                            onClick={() => setBookingIsLive(false)}
-                            className="flex-1 text-xs"
+                            onClick={() => setTokenAlertEmailEnabled(false)}
+                            className="flex-1 h-9 text-xs font-bold"
                           >
-                            Close Booking
+                            Stop Sending Alert Emails
                           </Button>
                         </div>
                       </div>
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <Label className="text-[10px]">Start Time</Label>
-                          <Input
-                            type="datetime-local"
-                            value={bookingStart}
-                            onChange={(e) => setBookingStart(e.target.value)}
-                            className="h-9 text-xs px-2"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-[10px]">End Time</Label>
-                          <Input
-                            type="datetime-local"
-                            value={bookingEnd}
-                            onChange={(e) => setBookingEnd(e.target.value)}
-                            className="h-9 text-xs px-2"
-                          />
-                        </div>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                {/* Google Sheets Auto-Sync Status & One-Click Sync Card */}
+                <Card className="border border-border/60 bg-card/40 backdrop-blur-md">
+                  <CardHeader className="p-4 sm:p-6 pb-3 border-b border-border/40 flex flex-row items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <CardTitle className="text-base flex items-center gap-2 uppercase font-bold text-foreground">
+                        <FileSpreadsheet className="h-5 w-5 text-emerald-400 shrink-0" /> Google Sheets Auto-Sync
+                      </CardTitle>
+                      <CardDescription className="text-xs mt-0.5">
+                        Zero-expiry Service Account sync status and one-click catch-up for unsynced OPEX submissions.
+                      </CardDescription>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      onClick={() => void loadSheetsSyncStatus()}
+                      disabled={sheetsLoading || sheetsSyncing}
+                      className="h-8 w-8 shrink-0"
+                      aria-label="Refresh Google Sheets sync status"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${sheetsLoading ? "animate-spin" : ""}`} />
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="p-4 sm:p-6 space-y-4">
+                    {sheetsMessage && (
+                      <div className="flex items-start gap-2.5 p-3 rounded-lg border border-emerald-500/25 bg-emerald-500/10 text-xs text-emerald-400">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                        <span className="break-words">{sheetsMessage}</span>
                       </div>
                     )}
-                  </div>
-                </div>
+                    {sheetsError && (
+                      <div className="flex items-start gap-2.5 p-3 rounded-lg border border-destructive/25 bg-destructive/10 text-xs text-destructive-foreground">
+                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                        <span className="break-words">{sheetsError}</span>
+                      </div>
+                    )}
 
-                {/* 3. WhatsApp Group Link Section */}
-                <div className="border border-border/40 rounded-xl p-4 bg-muted/5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-border/20 pb-3">
-                    <h3 className="font-bold text-sm text-foreground uppercase tracking-wider">Candidate WhatsApp Group</h3>
-                    <span className="px-2 py-0.5 rounded-full text-[9px] font-bold border bg-primary/10 text-primary border-primary/20">
-                      DYNAMIC URL
-                    </span>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="whatsappLink" className="text-xs">Join Group Link</Label>
-                    <Input
-                      id="whatsappLink"
-                      type="url"
-                      placeholder="https://chat.whatsapp.com/..."
-                      value={whatsappLink}
-                      onChange={(e) => setWhatsappLink(e.target.value)}
+                    {/* Auth Mode & Sheet Status Row */}
+                    <div className="p-3 rounded-xl border border-border/40 bg-muted/10 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="space-y-0.5 min-w-0">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Authentication Mode
+                          </p>
+                          <p className="text-xs font-semibold text-foreground">
+                            {(() => {
+                              const mode = sheetsStatus?.authStatus?.mode;
+                              if (mode === "SERVICE_ACCOUNT") return "Service Account (Zero-Expiry)";
+                              if (mode === "WEBHOOK") return "Apps Script Webhook";
+                              if (mode === "OAUTH2") return "OAuth2 (Legacy)";
+                              return "Not Configured";
+                            })()}
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold border ${
+                            sheetsStatus?.authStatus?.mode === "SERVICE_ACCOUNT" ||
+                            sheetsStatus?.authStatus?.mode === "WEBHOOK"
+                              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
+                              : sheetsStatus?.authStatus?.mode === "OAUTH2"
+                                ? "bg-amber-500/10 text-amber-400 border-amber-500/25"
+                                : "bg-destructive/10 text-destructive border-destructive/25"
+                          }`}
+                        >
+                          {sheetsStatus?.authStatus?.configured ? "CONFIGURED" : "NOT CONFIGURED"}
+                        </span>
+                      </div>
+
+                      {sheetsStatus?.authStatus?.serviceAccountEmail && (
+                        <div className="pt-2 border-t border-border/30 space-y-0.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Service Account Email (Share Sheet as Editor)
+                          </p>
+                          <code className="block text-[11px] font-mono text-primary break-all select-all">
+                            {sheetsStatus.authStatus.serviceAccountEmail}
+                          </code>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Configuration Diagnostic Warning */}
+                    {sheetsStatus?.authStatus?.diagnostic && (
+                      <div className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-300">
+                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+                        <span className="break-words leading-relaxed">
+                          {sheetsStatus.authStatus.diagnostic}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Synced vs Unsynced Counters */}
+                    <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+                      <div className="p-3 rounded-xl border border-border/40 bg-background/40 text-center">
+                        <span className="text-[10px] font-bold uppercase text-muted-foreground block">
+                          Total OPEX
+                        </span>
+                        <span className="text-lg sm:text-xl font-bold text-foreground">
+                          {sheetsStatus ? sheetsStatus.totalOpex : "—"}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 text-center">
+                        <span className="text-[10px] font-bold uppercase text-emerald-400 block">
+                          Synced
+                        </span>
+                        <span className="text-lg sm:text-xl font-bold text-emerald-400">
+                          {sheetsStatus ? sheetsStatus.syncedCount : "—"}
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl border border-amber-500/20 bg-amber-500/5 text-center">
+                        <span className="text-[10px] font-bold uppercase text-amber-400 block">
+                          Unsynced
+                        </span>
+                        <span className="text-lg sm:text-xl font-bold text-amber-400">
+                          {sheetsStatus ? sheetsStatus.unsyncedCount : "—"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void loadSheetsSyncStatus(true)}
+                        disabled={sheetsTesting || sheetsLoading || sheetsSyncing}
+                        className="h-10 gap-2 text-xs font-bold uppercase sm:w-auto"
+                      >
+                        {sheetsTesting ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4" />
+                        )}
+                        {sheetsTesting ? "Testing..." : "Test Connection"}
+                      </Button>
+
+                      <Button
+                        type="button"
+                        onClick={() => void handleSyncSheetsNow()}
+                        disabled={sheetsSyncing || sheetsLoading || sheetsTesting || !sheetsStatus?.authStatus?.configured}
+                        className="flex-1 h-10 gap-2 text-xs font-bold uppercase"
+                      >
+                        {sheetsSyncing ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <CloudUpload className="h-4 w-4" />
+                        )}
+                        {sheetsSyncing
+                          ? "Syncing Rows..."
+                          : `Sync Unsynced Rows Now${
+                              sheetsStatus && sheetsStatus.unsyncedCount > 0
+                                ? ` (${sheetsStatus.unsyncedCount})`
+                                : ""
+                            }`}
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+
+              {/* RIGHT COLUMN: Full OPEX Recruitment & Form Customization */}
+              <div className="space-y-6 min-w-0">
+                <Card className="border border-border/60 bg-card/40 backdrop-blur-md">
+                  <CardHeader className="p-4 sm:p-6 pb-3 border-b border-border/40">
+                    <CardTitle className="text-base flex items-center gap-2 uppercase font-bold text-foreground">
+                      <Settings className="h-5 w-5 text-primary shrink-0" /> OPEX Portal & Form Customization
+                    </CardTitle>
+                    <CardDescription className="text-xs">
+                      Customize portal visibility, domains, preference ranking, section labels, and extra questions.
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-4 sm:p-6 space-y-6">
+                    <OpexCustomizationPanel
+                      settings={opexSettings}
+                      onChange={setOpexSettings}
                       disabled={configsLoading}
-                      className="h-9 text-xs"
                     />
-                  </div>
-                </div>
 
-                {/* 4. Google Refresh Token Expired Email Alert Section */}
-                <div className="border border-border/40 rounded-xl p-4 bg-muted/5 space-y-4">
-                  <div className="flex items-center justify-between border-b border-border/20 pb-3">
-                    <h3 className="font-bold text-sm text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                      <ShieldAlert className="h-4 w-4 text-amber-500" /> Refresh Token Expiry Email Alert
-                    </h3>
-                    <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${tokenAlertEmailEnabled ? "bg-green-500/10 text-green-400 border-green-500/20" : "bg-destructive/10 text-destructive border-destructive/20"}`}>
-                      {tokenAlertEmailEnabled ? "SENDING ENABLED" : "SENDING STOPPED"}
-                    </span>
-                  </div>
-                  <div className="space-y-2">
-                    <p className="text-xs text-muted-foreground">
-                      Controls whether automated system email notifications with subject <code className="bg-muted px-1.5 py-0.5 rounded text-[11px] font-bold text-foreground">"🚨 URGENT: IEEE VIT Pune Google Refresh Token Expired"</code> are sent to administrators when the Google API refresh token expires.
-                    </p>
-                    <div className="flex gap-2 pt-1">
-                      <Button
-                        type="button"
-                        variant={tokenAlertEmailEnabled ? "default" : "outline"}
-                        size="sm"
-                        onClick={() => setTokenAlertEmailEnabled(true)}
-                        className="flex-1 text-xs font-bold"
-                      >
-                        Start Sending Alert Emails
-                      </Button>
-                      <Button
-                        type="button"
-                        variant={!tokenAlertEmailEnabled ? "destructive" : "outline"}
-                        size="sm"
-                        onClick={() => setTokenAlertEmailEnabled(false)}
-                        className="flex-1 text-xs font-bold"
-                      >
-                        Stop Sending Alert Emails
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Submit Configurations */}
-                <Button onClick={handleSaveConfigs} disabled={configsLoading} className="w-full h-10 gap-2 font-bold uppercase text-xs">
-                  {configsLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  Save Timeline Configurations (Auto-saves in background) 💾
-                </Button>
-
-              </CardContent>
-            </Card>
+                    {/* Submit Configurations */}
+                    <Button
+                      onClick={handleSaveConfigs}
+                      disabled={configsLoading}
+                      className="w-full h-11 gap-2 font-bold uppercase text-xs"
+                    >
+                      {configsLoading ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Save className="h-4 w-4" />
+                      )}
+                      Save All Recruitment Configurations (Auto-saves in background) 💾
+                    </Button>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
           </div>
         )}
 
@@ -1352,7 +2077,7 @@ export default function DashboardPage() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1">
                       <Label htmlFor="eventCategory" className="text-xs">Category Tag</Label>
                       <Input
@@ -1379,7 +2104,7 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1">
                       <Label htmlFor="eventDateText" className="text-xs">Date Label</Label>
                       <Input
@@ -1407,7 +2132,7 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                     <div className="space-y-1">
                       <Label htmlFor="eventPrize" className="text-[10px]">Prize Pool</Label>
                       <Input
@@ -1500,8 +2225,8 @@ export default function DashboardPage() {
                 <CardDescription className="text-xs">List of all upcoming and past events currently active on the platform.</CardDescription>
               </CardHeader>
 
-              <div className="overflow-y-auto max-h-[550px] w-full text-xs">
-                <table className="w-full text-left border-collapse">
+              <div className="overflow-x-auto overflow-y-auto max-h-[550px] w-full text-xs">
+                <table className="w-full min-w-[480px] text-left border-collapse">
                   <thead>
                     <tr className="border-b border-border/40 bg-muted/20">
                       <th className="p-3 font-bold text-muted-foreground uppercase text-[10px] tracking-wider">Event Details</th>
@@ -1517,7 +2242,7 @@ export default function DashboardPage() {
                         </td>
                       </tr>
                     ) : (
-                      allEvents.map((evt) => (
+                      pagedEvents.map((evt) => (
                         <tr key={evt._id} className="hover:bg-muted/5 transition-colors">
                           <td className="p-3">
                             <span className="font-bold text-foreground text-sm block">{evt.title}</span>
@@ -1555,11 +2280,17 @@ export default function DashboardPage() {
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                page={eventsPage}
+                pageSize={PAGE_SIZE}
+                total={allEvents.length}
+                onPageChange={setEventsPage}
+              />
             </Card>
           </div>
         )}
 
       </main>
-    </div>
+    </AdminShell>
   );
 }

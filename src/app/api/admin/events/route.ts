@@ -1,24 +1,10 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import connectDB from "@/lib/db";
-import { User } from "@/models/User";
 import { Event } from "@/models/Event";
-import { verifyJWT } from "@/lib/jwt";
+import { getAdminSessionUser } from "@/lib/session";
 
 async function verifyAdmin() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get("token")?.value;
-  if (!token) return null;
-
-  const payload = await verifyJWT(token);
-  if (!payload || !payload.id) return null;
-
-  await connectDB();
-  const user = await User.findById(payload.id);
-  if (!user || user.status !== "ACTIVE" || user.role !== "ADMIN") {
-    return null;
-  }
-  return user;
+  return getAdminSessionUser();
 }
 
 // POST: Add new event
@@ -36,6 +22,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, message: "Title, description, and date are required" }, { status: 400 });
     }
 
+    await connectDB();
     const newEvent = new Event({
       title,
       description,
@@ -75,6 +62,7 @@ export async function PUT(request: Request) {
       return NextResponse.json({ success: false, message: "ID, title, description, and date are required" }, { status: 400 });
     }
 
+    await connectDB();
     const updatedEvent = await Event.findByIdAndUpdate(
       id,
       {
@@ -120,6 +108,7 @@ export async function DELETE(request: Request) {
       return NextResponse.json({ success: false, message: "Event ID is required" }, { status: 400 });
     }
 
+    await connectDB();
     const deletedEvent = await Event.findByIdAndDelete(id);
 
     if (!deletedEvent) {

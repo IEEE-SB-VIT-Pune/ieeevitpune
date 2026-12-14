@@ -4,6 +4,7 @@ import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   UserCheck,
+  UserPlus,
   GraduationCap,
   Layers,
   Sparkles,
@@ -74,7 +75,7 @@ const steps: StepItem[] = [
     id: 4,
     stepNumber: "04",
     title: "Project & Domain Teams",
-    badge: "Phase 04· Execution",
+    badge: "Phase 04 · Execution",
     shortDesc: "Forming domain squads to build real-world software, APMC systems & research papers.",
     fullDesc:
       "Execom members are deployed into specialized domain squads. Teams build live web/mobile applications, conduct AI/ML mini-projects, draft research papers, and secure corporate sponsorships.",
@@ -85,8 +86,25 @@ const steps: StepItem[] = [
   {
     id: 5,
     stepNumber: "05",
-    title: "Tech Talks ",
-    badge: "Phase 05 · Engagement",
+    title: "OPEX Recruitment",
+    badge: "Phase 05 · FY Volunteers",
+    shortDesc:
+      "Recruiting First Year (FY) volunteers across domains to work behind IEEE events and drive real campus impact.",
+    fullDesc:
+      "Open to First Year (FY) students across all branches! OPEX Volunteers join Execom domains to work behind IEEE events, collaborate with the community, and build real impact through hands-on execution, tech, design, media, and outreach.",
+    highlights: [
+      "Behind the IEEE Events",
+      "With the Community",
+      "For the Real Impact · FY Volunteers Across Domains",
+    ],
+    icon: UserPlus,
+    accentColor: "from-violet-500 to-fuchsia-500",
+  },
+  {
+    id: 6,
+    stepNumber: "06",
+    title: "Tech Talks",
+    badge: "Phase 06 · Engagement",
     shortDesc: "Organizing campus-wide workshops, AI Agents bootcamps & GSoC expert talks.",
     fullDesc:
       "Hosting high-impact student workshops and guest lectures. Highlights include Neural Networks bootcamps, Gate Smashers Tech Talk with Varun Singla, Web3 seminars, and GSoC preparation sessions.",
@@ -95,20 +113,20 @@ const steps: StepItem[] = [
     accentColor: "from-emerald-500 to-teal-400",
   },
   {
-    id: 6,
-    stepNumber: "06",
+    id: 7,
+    stepNumber: "07",
     title: "Flagship Hackathon & Handover",
-  badge: "Phase 06 · Flagships",
-  shortDesc:
-    "Flagship hackathon, workshops, recognition, and transferring the 27+ year legacy to the next Execom.",
-  fullDesc:
-    "The tenure concludes with IEEE VIT Pune's flagship events such as CodeZest and Avenir, bringing together competitive coding, web development, workshops, and participants from across institutes. The phase culminates with recognition of outstanding contributions and the formal handover to the next Execom.",
-  highlights: [
-    "CodeZest & Avenir",
-    "Awards & Recognition",
-    "Execom Handover",
-  ],
-  icon: Trophy,
+    badge: "Phase 07 · Flagships",
+    shortDesc:
+      "Flagship hackathon, workshops, recognition, and transferring the 27+ year legacy to the next Execom.",
+    fullDesc:
+      "The tenure concludes with IEEE VIT Pune's flagship events such as CodeZest and Avenir, bringing together competitive coding, web development, workshops, and participants from across institutes. The phase culminates with recognition of outstanding contributions and the formal handover to the next Execom.",
+    highlights: [
+      "CodeZest & Avenir",
+      "Awards & Recognition",
+      "Execom Handover",
+    ],
+    icon: Trophy,
     accentColor: "from-amber-500 to-orange-500",
   },
 ];
@@ -173,7 +191,7 @@ export default function TenureRoadmap() {
           </div>
 
           {/* Stepper Nodes Grid */}
-          <div className="grid grid-cols-6 gap-3 relative z-10">
+          <div className="grid grid-cols-7 gap-2 xl:gap-3 relative z-10">
             {steps.map((step, idx) => {
               const IconComp = step.icon;
               const isSelected = activeStepId === step.id;
@@ -308,6 +326,7 @@ export default function TenureRoadmap() {
               >
                 {/* Step Header */}
                 <button
+                  type="button"
                   onClick={() => setActiveStepId(isOpen ? 0 : step.id)}
                   className="w-full p-4 flex items-center justify-between text-left gap-3"
                 >

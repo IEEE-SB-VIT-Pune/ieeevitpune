@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { z } from "zod";
 import connectDB from "@/lib/db";
-import { User } from "@/models/User";
 import { Interview } from "@/models/Interview";
+import { OpexApplication } from "@/models/OpexApplication";
 import { Slot } from "@/models/Slot";
-import { verifyJWT } from "@/lib/jwt";
+import { getSessionUser } from "@/lib/session";
 import { SystemConfig } from "@/models/SystemConfig";
+import {
+  DEFAULT_SCHEDULE_WINDOW,
+  computeWindowIsLive,
+  mergeOpexSettings,
+  type ScheduleWindowConfig,
+} from "@/lib/recruitment-config";
 import {
   createGoogleCalendarEvent,
   updateGoogleCalendarEvent,
@@ -20,23 +25,9 @@ const bookSlotSchema = z.object({
 
 export async function POST(request: Request) {
   try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get("token")?.value;
-    if (!token) {
+    const session = await getSessionUser();
+    if (!session) {
       return NextResponse.json({ success: false, message: "Unauthorized: Please log in first" }, { status: 401 });
-    }
-
-    const payload = await verifyJWT(token);
-    if (!payload || !payload.id) {
-      return NextResponse.json({ success: false, message: "Unauthorized: Invalid session" }, { status: 401 });
-    }
-
-    const tokenStatus = await checkGoogleTokenStatus();
-    if (tokenStatus.isExpired) {
-      return NextResponse.json({
-        success: false,
-        message: "We are experiencing technical issues with our Google integration (Google Token has expired or is invalid). Slot booking is temporarily disabled. Please contact the developer immediately to update the Google refresh token."
-      }, { status: 503 });
     }
 
     const body = await request.json();
@@ -49,37 +40,69 @@ export async function POST(request: Request) {
 
     await connectDB();
 
-    // Check slot booking configuration
-    const slotBookingDoc = await SystemConfig.findOne({ key: "slotBooking" });
-    const configVal = slotBookingDoc ? slotBookingDoc.value : { isLive: false, mode: "MANUAL", start: null, end: null };
-    
-    let isLive = configVal.isLive;
-    if (configVal.mode === "AUTOMATIC") {
-      const now = new Date();
-      const start = configVal.start ? new Date(configVal.start) : null;
-      const end = configVal.end ? new Date(configVal.end) : null;
-      isLive = !!(start && end && now >= start && now <= end);
+    // Check slot booking & OPEX configuration
+    const [slotBookingDoc, opexSettingsDoc] = await Promise.all([
+      SystemConfig.findOne({ key: "slotBooking" }).lean(),
+      SystemConfig.findOne({ key: "opexSettings" }).lean(),
+    ]);
+
+    const opexSettings = mergeOpexSettings(
+      (opexSettingsDoc as { value?: Record<string, unknown> } | null)?.value
+    );
+
+    if (opexSettings.blockOnGoogleTokenExpiry) {
+      const tokenStatus = await checkGoogleTokenStatus();
+      if (tokenStatus.isExpired) {
+        return NextResponse.json({
+          success: false,
+          message: "We are experiencing technical issues with our Google integration. Slot booking is temporarily disabled. Please contact the administrator."
+        }, { status: 503 });
+      }
     }
-    
+
+    const configVal: ScheduleWindowConfig = {
+      ...DEFAULT_SCHEDULE_WINDOW,
+      ...(((slotBookingDoc as { value?: Partial<ScheduleWindowConfig> } | null)?.value) || {}),
+    };
+
+    const isLive =
+      opexSettings.recruitmentPortalEnabled &&
+      opexSettings.requireSlotBooking &&
+      computeWindowIsLive(configVal);
+
     if (!isLive) {
-      return NextResponse.json({ success: false, message: "Slot booking is currently closed." }, { status: 400 });
+      return NextResponse.json({ success: false, message: opexSettings.closedBookingMessage }, { status: 400 });
     }
 
-    const user = await User.findById(payload.id);
-    if (!user) {
-      return NextResponse.json({ success: false, message: "User not found" }, { status: 404 });
-    }
+    const user = session.doc;
 
-    // Check application status
-    if (!user.hasSubmittedInterview) {
+    // Check application status (support both OPEX and legacy Execom applications)
+    const opexApp = await OpexApplication.findOne({ userId: user._id }).lean();
+    const legacyInterview = opexApp ? null : await Interview.findOne({ userId: user._id }).lean();
+
+    if (!opexApp && !legacyInterview && !user.hasSubmittedOpex && !user.hasSubmittedInterview) {
       return NextResponse.json({ success: false, message: "Please complete the recruitment application questionnaire first." }, { status: 400 });
     }
 
-    // Retrieve candidate application profile for Sheets sync
-    const candidate = await Interview.findOne({ userId: user._id });
-    if (!candidate) {
+    if (!opexApp && !legacyInterview) {
       return NextResponse.json({ success: false, message: "No recruitment application record found for this profile." }, { status: 404 });
     }
+
+    const candidateInfo = opexApp
+      ? {
+          fullname: (opexApp as any).fullName,
+          email: (opexApp as any).collegeEmail,
+          phone_number: (opexApp as any).contactNumber,
+          branch: (opexApp as any).branch || (opexApp as any).branchAndDivision || "",
+          domain: (opexApp as any).domains || [],
+        }
+      : {
+          fullname: (legacyInterview as any).fullname,
+          email: (legacyInterview as any).email,
+          phone_number: (legacyInterview as any).phone_number,
+          branch: (legacyInterview as any).branch,
+          domain: (legacyInterview as any).domain || [],
+        };
 
     // Check existing booking
     const existingBooking = await Slot.findOne({
@@ -141,8 +164,8 @@ export async function POST(request: Request) {
       if (slot.students.length === 1) {
         // First student booking: create calendar event
         const eventDetails = {
-          summary: `IEEE Execom Interview Slot - ${new Date(slot.dateTime).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`,
-          description: `Simulated panel interview slot for IEEE VIT Pune recruitment.`,
+          summary: `${opexSettings.portalTitle} Slot - ${new Date(slot.dateTime).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`,
+          description: `Panel interview slot for ${opexSettings.portalTitle} — IEEE Student Branch VIT Pune.`,
           startTime: new Date(slot.dateTime).toISOString(),
           endTime: new Date(slot.endDateTime).toISOString(),
           attendees: [{ email: user.email }],
@@ -166,13 +189,7 @@ export async function POST(request: Request) {
     // Google Sheets Sync
     try {
       await logBookingToGoogleSheet(
-        {
-          fullname: candidate.fullname,
-          email: candidate.email,
-          phone_number: candidate.phone_number,
-          branch: candidate.branch,
-          domain: candidate.domain,
-        },
+        candidateInfo,
         slot,
         assignedPanel
       );

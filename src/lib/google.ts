@@ -1,37 +1,270 @@
 import { google } from "googleapis";
 import { v4 as uuidv4 } from "uuid";
-import fs from "fs";
-import path from "path";
 import nodemailer from "nodemailer";
 import connectDB from "@/lib/db";
 import { SystemConfig } from "@/models/SystemConfig";
 
-let oAuth2Client: any = null;
-let calendar: any = null;
-let sheets: any = null;
+const cleanEnvVar = (val: string | undefined) => {
+  if (!val) return "";
+  return val.trim().replace(/^"|"$/g, "").replace(/^'|'$/g, "");
+};
 
-async function updateEnvFile(key: string, value: string) {
-  try {
-    const envPath = path.join(process.cwd(), ".env.local");
-    if (!fs.existsSync(envPath)) return;
-    let content = fs.readFileSync(envPath, "utf-8");
-    const regex = new RegExp(`^${key}=.*$`, "m");
-    if (regex.test(content)) {
-      content = content.replace(regex, `${key}=${value}`);
-    } else {
-      content += `\n${key}=${value}`;
-    }
-    fs.writeFileSync(envPath, content, "utf-8");
-    console.log(`📝 [Google Auth] Updated ${key} in .env.local silently.`);
-  } catch (err: any) {
-    console.error(`[Google Auth] Error updating env file for ${key}:`, err.message);
-  }
+export type GoogleSheetsAuthMode = "SERVICE_ACCOUNT" | "WEBHOOK" | "OAUTH2" | "NONE";
+
+export interface GoogleSheetsAuthStatus {
+  configured: boolean;
+  mode: GoogleSheetsAuthMode;
+  sheetIdConfigured: boolean;
+  serviceAccountEmail?: string;
+  diagnostic?: string;
 }
 
+export interface GoogleSheetsConnectionTestResult {
+  ok: boolean;
+  mode: GoogleSheetsAuthMode;
+  tabName?: string;
+  error?: string;
+  serviceAccountEmail?: string;
+}
+
+export interface OpexSheetRowInput {
+  createdAt?: Date | string | null;
+  fullName: string;
+  branch?: string;
+  branchAndDivision?: string;
+  contactNumber: string;
+  collegeEmail: string;
+  domains: string[];
+  firstPreference?: string;
+  secondPreference?: string;
+  thirdPreference?: string;
+  aboutAndWhyIeee?: string;
+  skillsForDomain?: string;
+  ideaOrInitiative?: string;
+  additionalThoughts?: string;
+  customAnswers?: Record<string, string> | Map<string, string> | null;
+}
+
+export const OPEX_SHEET_HEADERS = [
+  "Timestamp",
+  "Full Name",
+  "Branch",
+  "Contact Number",
+  "College Email",
+  "Selected Domains",
+  "1st Preference",
+  "2nd Preference",
+  "3rd Preference",
+  "About & Why IEEE",
+  "Skills for Domain",
+  "Idea / Initiative",
+  "Additional Thoughts",
+  "Custom Answers",
+] as const;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let oAuth2Client: any = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let calendar: any = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let serviceAccountSheets: any = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let oAuthSheets: any = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let sheets: any = null;
+let serviceAccountEmail: string | undefined;
+let serviceAccountDiagnostic: string | undefined;
+
+function normalizePrivateKey(raw: string): string {
+  let key = raw.trim();
+  while (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1).trim();
+  }
+  return key
+    .replace(/\\\\r\\\\n/g, "\n")
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\r\n/g, "\n")
+    .replace(/\\\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .trim();
+}
+
+function isValidPemPrivateKey(key: string): boolean {
+  return key.includes("-----BEGIN") && key.includes("PRIVATE KEY-----");
+}
+
+function tryParseServiceAccountJson(
+  raw: string
+): { client_email?: string; private_key?: string } | null {
+  let unwrapped = raw.trim();
+  while (
+    (unwrapped.startsWith('"') && unwrapped.endsWith('"')) ||
+    (unwrapped.startsWith("'") && unwrapped.endsWith("'"))
+  ) {
+    unwrapped = unwrapped.slice(1, -1).trim();
+  }
+
+  try {
+    const parsed = JSON.parse(unwrapped);
+    if (parsed && typeof parsed === "object") return parsed;
+  } catch {
+    // Try base64-encoded JSON
+    try {
+      const decoded = Buffer.from(unwrapped, "base64").toString("utf8");
+      const parsed = JSON.parse(decoded);
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function parseServiceAccountCredentials(): {
+  credentials: { email: string; key: string } | null;
+  email?: string;
+  diagnostic?: string;
+} {
+  const rawJsonEnv = process.env.GOOGLE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJsonEnv) {
+    const parsed = tryParseServiceAccountJson(rawJsonEnv);
+    if (!parsed) {
+      return {
+        credentials: null,
+        diagnostic:
+          "GOOGLE_SERVICE_ACCOUNT_JSON could not be parsed as valid JSON or base64-encoded JSON.",
+      };
+    }
+
+    const jsonEmail = typeof parsed.client_email === "string" ? parsed.client_email.trim() : "";
+    const jsonKey = typeof parsed.private_key === "string" ? normalizePrivateKey(parsed.private_key) : "";
+
+    if (!jsonEmail || !jsonKey) {
+      return {
+        credentials: null,
+        email: jsonEmail || undefined,
+        diagnostic:
+          "GOOGLE_SERVICE_ACCOUNT_JSON is missing 'client_email' or 'private_key'.",
+      };
+    }
+
+    if (!isValidPemPrivateKey(jsonKey)) {
+      return {
+        credentials: null,
+        email: jsonEmail,
+        diagnostic:
+          "GOOGLE_PRIVATE_KEY is not a valid PEM private key. Copy the full 'private_key' (starting with -----BEGIN PRIVATE KEY-----) from your Service Account JSON key file, not 'private_key_id'.",
+      };
+    }
+
+    return {
+      credentials: { email: jsonEmail, key: jsonKey },
+      email: jsonEmail,
+    };
+  }
+
+  let email = cleanEnvVar(process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL);
+  const rawKeyEnv = process.env.GOOGLE_PRIVATE_KEY?.trim();
+
+  if (rawKeyEnv) {
+    // Handle case where user pasted the entire Service Account JSON (or base64 JSON) into GOOGLE_PRIVATE_KEY
+    const maybeJson = tryParseServiceAccountJson(rawKeyEnv);
+    if (maybeJson && typeof maybeJson.private_key === "string") {
+      if (!email && typeof maybeJson.client_email === "string") {
+        email = maybeJson.client_email.trim();
+      }
+      const normalizedJsonKey = normalizePrivateKey(maybeJson.private_key);
+      if (!isValidPemPrivateKey(normalizedJsonKey)) {
+        return {
+          credentials: null,
+          email: email || undefined,
+          diagnostic:
+            "GOOGLE_PRIVATE_KEY is not a valid PEM private key. Copy the full 'private_key' (starting with -----BEGIN PRIVATE KEY-----) from your Service Account JSON key file, not 'private_key_id'.",
+        };
+      }
+      if (!email) {
+        return {
+          credentials: null,
+          diagnostic:
+            "GOOGLE_PRIVATE_KEY is set, but GOOGLE_SERVICE_ACCOUNT_EMAIL is missing.",
+        };
+      }
+      return {
+        credentials: { email, key: normalizedJsonKey },
+        email,
+      };
+    }
+
+    const normalizedKey = normalizePrivateKey(rawKeyEnv);
+    if (!isValidPemPrivateKey(normalizedKey)) {
+      return {
+        credentials: null,
+        email: email || undefined,
+        diagnostic:
+          "GOOGLE_PRIVATE_KEY is not a valid PEM private key. Copy the full 'private_key' (starting with -----BEGIN PRIVATE KEY-----) from your Service Account JSON key file, not 'private_key_id'.",
+      };
+    }
+
+    if (!email) {
+      return {
+        credentials: null,
+        diagnostic:
+          "GOOGLE_PRIVATE_KEY is set, but GOOGLE_SERVICE_ACCOUNT_EMAIL is missing.",
+      };
+    }
+
+    return {
+      credentials: { email, key: normalizedKey },
+      email,
+    };
+  }
+
+  if (email) {
+    return {
+      credentials: null,
+      email,
+      diagnostic:
+        "GOOGLE_SERVICE_ACCOUNT_EMAIL is set, but GOOGLE_PRIVATE_KEY is missing.",
+    };
+  }
+
+  return { credentials: null };
+}
+
+// 1. Primary Sheets Auth: Google Service Account (never expires)
 try {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  const refreshToken = process.env.GOOGLE_REFRESH_TOKEN;
+  const saResult = parseServiceAccountCredentials();
+  serviceAccountEmail = saResult.email;
+  serviceAccountDiagnostic = saResult.diagnostic;
+
+  if (saResult.diagnostic) {
+    console.warn(`⚠️ [Google Sheets] ${saResult.diagnostic}`);
+  }
+
+  if (saResult.credentials) {
+    const jwtAuth = new google.auth.JWT({
+      email: saResult.credentials.email,
+      key: saResult.credentials.key,
+      scopes: ["https://www.googleapis.com/auth/spreadsheets"],
+    });
+    serviceAccountSheets = google.sheets({ version: "v4", auth: jwtAuth });
+    sheets = serviceAccountSheets;
+    console.log("✅ Google Sheets Service Account client initialized successfully (zero-expiry).");
+  }
+} catch (error: unknown) {
+  const msg = error instanceof Error ? error.message : "Unknown error";
+  serviceAccountDiagnostic = `Service Account initialization failed: ${msg}`;
+  console.error("❌ Error setting up Google Service Account client:", msg);
+}
+
+// 2. Legacy OAuth2 Auth: Calendar + fallback for Sheets
+try {
+  const clientId = cleanEnvVar(process.env.GOOGLE_CLIENT_ID);
+  const clientSecret = cleanEnvVar(process.env.GOOGLE_CLIENT_SECRET);
+  const refreshToken = cleanEnvVar(process.env.GOOGLE_REFRESH_TOKEN);
 
   if (clientId && clientSecret && refreshToken) {
     oAuth2Client = new google.auth.OAuth2(
@@ -42,11 +275,12 @@ try {
 
     oAuth2Client.setCredentials({ refresh_token: refreshToken });
 
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     oAuth2Client.on("tokens", async (tokens: any) => {
       if (tokens.refresh_token) {
-        console.log("🔄 [Google Auth] Received a new refresh token silently!");
+        // Keep in-memory only — never write secrets back to disk from the running app
+        console.log("🔄 [Google Auth] Received a new refresh token (in-memory only). Update .env.local manually if needed.");
         process.env.GOOGLE_REFRESH_TOKEN = tokens.refresh_token;
-        await updateEnvFile("GOOGLE_REFRESH_TOKEN", tokens.refresh_token);
       }
       if (tokens.access_token) {
         console.log("🔑 [Google Auth] Access token refreshed silently.");
@@ -54,15 +288,163 @@ try {
     });
 
     calendar = google.calendar({ version: "v3", auth: oAuth2Client });
-    sheets = google.sheets({ version: "v4", auth: oAuth2Client });
+    oAuthSheets = google.sheets({ version: "v4", auth: oAuth2Client });
+    if (!sheets) {
+      sheets = oAuthSheets;
+    }
 
-    console.log("✅ Google API clients initialized successfully.");
-  } else {
+    console.log("✅ Google OAuth2 API clients initialized successfully.");
+  } else if (!serviceAccountSheets && !cleanEnvVar(process.env.GOOGLE_SHEETS_WEBHOOK_URL)) {
     console.warn("⚠️ Google credentials missing. Running sheets/calendar in MOCK MODE.");
   }
-} catch (error: any) {
-  console.error("❌ Error setting up Google API clients:", error.message);
-  console.warn("Google integrations falling back to MOCK MODE.");
+} catch (error: unknown) {
+  const msg = error instanceof Error ? error.message : "Unknown error";
+  console.error("❌ Error setting up Google OAuth2 API clients:", msg);
+  if (!serviceAccountSheets) {
+    console.warn("Google integrations falling back to MOCK MODE.");
+  }
+}
+
+export function getGoogleSheetsAuthStatus(): GoogleSheetsAuthStatus {
+  const sheetIdConfigured = Boolean(
+    cleanEnvVar(process.env.GOOGLE_OPEX_SHEET_ID) ||
+      cleanEnvVar(process.env.GOOGLE_RESPONSE_SHEET_ID)
+  );
+  const webhookUrl = cleanEnvVar(process.env.GOOGLE_SHEETS_WEBHOOK_URL);
+
+  if (serviceAccountSheets) {
+    return {
+      configured: sheetIdConfigured,
+      mode: "SERVICE_ACCOUNT",
+      sheetIdConfigured,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+      ...(!sheetIdConfigured
+        ? {
+            diagnostic:
+              "Service Account credentials are valid, but GOOGLE_OPEX_SHEET_ID (or GOOGLE_RESPONSE_SHEET_ID) is not set.",
+          }
+        : {}),
+    };
+  }
+  if (webhookUrl) {
+    return {
+      configured: true,
+      mode: "WEBHOOK",
+      sheetIdConfigured,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+      ...(serviceAccountDiagnostic ? { diagnostic: serviceAccountDiagnostic } : {}),
+    };
+  }
+  if (oAuthSheets) {
+    return {
+      configured: sheetIdConfigured,
+      mode: "OAUTH2",
+      sheetIdConfigured,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+      ...(serviceAccountDiagnostic
+        ? { diagnostic: serviceAccountDiagnostic }
+        : !sheetIdConfigured
+        ? {
+            diagnostic:
+              "OAuth2 client is configured, but GOOGLE_OPEX_SHEET_ID (or GOOGLE_RESPONSE_SHEET_ID) is not set.",
+          }
+        : {}),
+    };
+  }
+  return {
+    configured: false,
+    mode: "NONE",
+    sheetIdConfigured,
+    ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    diagnostic:
+      serviceAccountDiagnostic ||
+      "No Google Sheets credentials configured. Set GOOGLE_SERVICE_ACCOUNT_EMAIL + GOOGLE_PRIVATE_KEY (or GOOGLE_SERVICE_ACCOUNT_JSON) and GOOGLE_OPEX_SHEET_ID.",
+  };
+}
+
+export async function testGoogleSheetsConnection(): Promise<GoogleSheetsConnectionTestResult> {
+  const status = getGoogleSheetsAuthStatus();
+  const spreadsheetId =
+    cleanEnvVar(process.env.GOOGLE_OPEX_SHEET_ID) ||
+    cleanEnvVar(process.env.GOOGLE_RESPONSE_SHEET_ID);
+
+  if (status.mode === "WEBHOOK") {
+    return {
+      ok: true,
+      mode: "WEBHOOK",
+      tabName: "Webhook",
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    };
+  }
+
+  const activeClient = serviceAccountSheets || oAuthSheets;
+  if (!activeClient || !spreadsheetId) {
+    return {
+      ok: false,
+      mode: status.mode,
+      error:
+        status.diagnostic ||
+        (!spreadsheetId
+          ? "GOOGLE_OPEX_SHEET_ID (or GOOGLE_RESPONSE_SHEET_ID) is not configured."
+          : "Google Sheets client is not initialized."),
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    };
+  }
+
+  try {
+    const meta = await activeClient.spreadsheets.get({
+      spreadsheetId,
+      fields: "properties.title,sheets.properties.title",
+    });
+
+    const titles: string[] = (meta.data.sheets || [])
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((s: any) => s?.properties?.title)
+      .filter((t: unknown): t is string => typeof t === "string" && t.length > 0);
+
+    const tabName = titles.includes("OPEX_Responses")
+      ? "OPEX_Responses"
+      : titles.includes("Sheet1")
+      ? "Sheet1"
+      : titles[0] || "Sheet1";
+
+    return {
+      ok: true,
+      mode: status.mode,
+      tabName,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    };
+  } catch (err: unknown) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const anyErr = err as any;
+    const httpStatus = Number(anyErr?.code || anyErr?.response?.status || 0);
+    const rawMsg =
+      anyErr?.response?.data?.error?.message ||
+      (err instanceof Error ? err.message : "Unknown Google Sheets error");
+
+    let friendlyError = rawMsg;
+    if (httpStatus === 403 || /permission|caller does not have permission/i.test(rawMsg)) {
+      friendlyError = `Permission denied: share the Google Sheet with ${
+        serviceAccountEmail || "your Service Account email"
+      } as Editor.`;
+    } else if (httpStatus === 404 || /not found/i.test(rawMsg)) {
+      friendlyError = `Spreadsheet not found: check GOOGLE_OPEX_SHEET_ID (${spreadsheetId}).`;
+    } else if (/invalid_grant/i.test(rawMsg)) {
+      friendlyError = serviceAccountDiagnostic
+        ? `${serviceAccountDiagnostic} (Fallback OAuth2 token also expired: invalid_grant.)`
+        : "OAuth2 refresh token expired (invalid_grant). Configure a Google Service Account for zero-expiry sync.";
+    } else if (/DECODER routines|PEM|unsupported/i.test(rawMsg)) {
+      friendlyError =
+        "GOOGLE_PRIVATE_KEY could not be decoded as a PEM key. Re-copy the full 'private_key' (starting with -----BEGIN PRIVATE KEY-----) from your Service Account JSON.";
+    }
+
+    return {
+      ok: false,
+      mode: status.mode,
+      error: friendlyError,
+      ...(serviceAccountEmail ? { serviceAccountEmail } : {}),
+    };
+  }
 }
 
 function handleGoogleError(actionName: string, error: any) {
@@ -328,7 +710,7 @@ export async function logCancellationToGoogleSheet(studentEmail: string, googleE
 
 // Initialize response sheet headers
 export async function initializeResponseSheetHeaders() {
-  const spreadsheetId = process.env.GOOGLE_RESPONSE_SHEET_ID || "1Ja3HgEPv-IPvbPuUoZjlW9OwviskPXmvxC6VnGObQkk";
+  const spreadsheetId = process.env.GOOGLE_RESPONSE_SHEET_ID;
   if (!sheets || !spreadsheetId) return;
 
   try {
@@ -370,7 +752,7 @@ export async function logResponseToGoogleSheet(application: {
   expectations?: string;
   vagera?: string;
 }) {
-  const spreadsheetId = process.env.GOOGLE_RESPONSE_SHEET_ID || "1Ja3HgEPv-IPvbPuUoZjlW9OwviskPXmvxC6VnGObQkk";
+  const spreadsheetId = process.env.GOOGLE_RESPONSE_SHEET_ID;
   if (!sheets || !spreadsheetId) {
     console.warn("📊 [Google Sheets Sync] Response sync skipped: Client not initialized or GOOGLE_RESPONSE_SHEET_ID missing.");
     return;
@@ -413,14 +795,246 @@ export async function logResponseToGoogleSheet(application: {
   }
 }
 
+const initializedOpexTabBySheetId = new Map<string, string>();
+
+function formatCustomAnswers(
+  customAnswers: Record<string, string> | Map<string, string> | null | undefined
+): string {
+  if (!customAnswers) return "";
+  const entries: [string, string][] =
+    customAnswers instanceof Map
+      ? Array.from(customAnswers.entries())
+      : typeof customAnswers === "object"
+      ? Object.entries(customAnswers)
+      : [];
+
+  return entries
+    .filter(([, val]) => typeof val === "string" && val.trim().length > 0)
+    .map(([key, val]) => `${key}: ${val.trim()}`)
+    .join(" | ");
+}
+
+async function withExponentialBackoff<T>(
+  operation: () => Promise<T>,
+  maxAttempts = 3,
+  baseDelayMs = 500
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts) {
+        const delayMs = baseDelayMs * Math.pow(2, attempt - 1);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+  }
+  throw lastError;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function resolveAndInitOpexSheetTab(sheetsClient: any, spreadsheetId: string): Promise<string> {
+  const cachedTab = initializedOpexTabBySheetId.get(spreadsheetId);
+  if (cachedTab) return cachedTab;
+
+  let tabName = "Sheet1";
+  try {
+    const meta = await sheetsClient.spreadsheets.get({
+      spreadsheetId,
+      fields: "sheets.properties.title",
+    });
+    const titles: string[] = (meta.data.sheets || [])
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((s: any) => s?.properties?.title)
+      .filter((t: unknown): t is string => typeof t === "string" && t.length > 0);
+
+    if (titles.includes("OPEX_Responses")) {
+      tabName = "OPEX_Responses";
+    } else if (titles.includes("Sheet1")) {
+      tabName = "Sheet1";
+    } else if (titles.length > 0) {
+      tabName = titles[0];
+    }
+  } catch {
+    tabName = "Sheet1";
+  }
+
+  const headerRange = `'${tabName}'!A1:N1`;
+  const existing = await sheetsClient.spreadsheets.values.get({
+    spreadsheetId,
+    range: headerRange,
+  });
+
+  if (
+    !existing.data.values ||
+    existing.data.values.length === 0 ||
+    !existing.data.values[0] ||
+    existing.data.values[0].length === 0
+  ) {
+    await sheetsClient.spreadsheets.values.update({
+      spreadsheetId,
+      range: headerRange,
+      valueInputOption: "RAW",
+      requestBody: { values: [[...OPEX_SHEET_HEADERS]] },
+    });
+    console.log(`📊 [Google Sheets] OPEX headers initialized in '${tabName}' successfully.`);
+  }
+
+  initializedOpexTabBySheetId.set(spreadsheetId, tabName);
+  return tabName;
+}
+
+async function postOpexToWebhook(
+  webhookUrl: string,
+  row: string[],
+  app: OpexSheetRowInput
+): Promise<void> {
+  const response = await fetch(webhookUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      headers: [...OPEX_SHEET_HEADERS],
+      row,
+      application: {
+        timestamp: row[0],
+        fullName: row[1],
+        branch: row[2],
+        contactNumber: row[3],
+        collegeEmail: row[4],
+        domains: app.domains || [],
+        firstPreference: row[6],
+        secondPreference: row[7],
+        thirdPreference: row[8],
+        aboutAndWhyIeee: row[9],
+        skillsForDomain: row[10],
+        ideaOrInitiative: row[11],
+        additionalThoughts: row[12],
+        customAnswers: row[13],
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const bodyText = await response.text().catch(() => "");
+    throw new Error(`Webhook responded with HTTP ${response.status}: ${bodyText.slice(0, 200)}`);
+  }
+}
+
+export async function appendOpexToGoogleSheet(
+  app: OpexSheetRowInput
+): Promise<{ synced: boolean; error?: string }> {
+  const timestamp = (app.createdAt ? new Date(app.createdAt) : new Date()).toLocaleString(
+    "en-IN",
+    { timeZone: "Asia/Kolkata" }
+  );
+
+  const row: string[] = [
+    timestamp,
+    app.fullName || "",
+    app.branch || app.branchAndDivision || "",
+    app.contactNumber || "",
+    app.collegeEmail || "",
+    Array.isArray(app.domains) ? app.domains.join(", ") : "",
+    app.firstPreference || "",
+    app.secondPreference || "",
+    app.thirdPreference || "",
+    app.aboutAndWhyIeee || "",
+    app.skillsForDomain || "",
+    app.ideaOrInitiative || "",
+    app.additionalThoughts || "",
+    formatCustomAnswers(app.customAnswers),
+  ];
+
+  const spreadsheetId =
+    cleanEnvVar(process.env.GOOGLE_OPEX_SHEET_ID) ||
+    cleanEnvVar(process.env.GOOGLE_RESPONSE_SHEET_ID);
+  const webhookUrl = cleanEnvVar(process.env.GOOGLE_SHEETS_WEBHOOK_URL);
+
+  // 1. Primary: Service Account via Google Sheets API
+  if (serviceAccountSheets && spreadsheetId) {
+    try {
+      await withExponentialBackoff(async () => {
+        try {
+          const tabName = await resolveAndInitOpexSheetTab(serviceAccountSheets, spreadsheetId);
+          await serviceAccountSheets.spreadsheets.values.append({
+            spreadsheetId,
+            range: `'${tabName}'!A:N`,
+            valueInputOption: "RAW",
+            insertDataOption: "INSERT_ROWS",
+            requestBody: { values: [row] },
+          });
+        } catch (err) {
+          initializedOpexTabBySheetId.delete(spreadsheetId);
+          throw err;
+        }
+      });
+      console.log(`📊 [Google Sheets SA] Synced OPEX application for ${app.collegeEmail}`);
+      return { synced: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Unknown Service Account Sheets error";
+      handleGoogleError("Append OPEX (Service Account)", { message: msg });
+      if (!webhookUrl) {
+        return { synced: false, error: msg };
+      }
+      // Fall through to Webhook fallback if configured
+    }
+  }
+
+  // 2. Fallback: Google Apps Script Webhook
+  if (webhookUrl) {
+    try {
+      await withExponentialBackoff(() => postOpexToWebhook(webhookUrl, row, app));
+      console.log(`📊 [Google Sheets Webhook] Synced OPEX application for ${app.collegeEmail}`);
+      return { synced: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Unknown Webhook error";
+      console.error(`❌ [Google Sheets Webhook] Failed for ${app.collegeEmail}:`, msg);
+      if (!oAuthSheets || !spreadsheetId) {
+        return { synced: false, error: msg };
+      }
+      // Fall through to OAuth2 fallback if available
+    }
+  }
+
+  // 3. Legacy Fallback: OAuth2 via Google Sheets API
+  if (oAuthSheets && spreadsheetId) {
+    try {
+      await withExponentialBackoff(async () => {
+        try {
+          const tabName = await resolveAndInitOpexSheetTab(oAuthSheets, spreadsheetId);
+          await oAuthSheets.spreadsheets.values.append({
+            spreadsheetId,
+            range: `'${tabName}'!A:N`,
+            valueInputOption: "RAW",
+            insertDataOption: "INSERT_ROWS",
+            requestBody: { values: [row] },
+          });
+        } catch (err) {
+          initializedOpexTabBySheetId.delete(spreadsheetId);
+          throw err;
+        }
+      });
+      console.log(`📊 [Google Sheets OAuth2] Synced OPEX application for ${app.collegeEmail}`);
+      return { synced: true };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Unknown OAuth2 Sheets error";
+      handleGoogleError("Append OPEX (OAuth2)", { message: msg });
+      return { synced: false, error: msg };
+    }
+  }
+
+  return {
+    synced: false,
+    error:
+      "Google Sheets is not configured. Set GOOGLE_SERVICE_ACCOUNT_EMAIL + GOOGLE_PRIVATE_KEY (or GOOGLE_SERVICE_ACCOUNT_JSON) and GOOGLE_OPEX_SHEET_ID, or set GOOGLE_SHEETS_WEBHOOK_URL.",
+  };
+}
+
 let lastTokenCheckTime = 0;
 let cachedTokenStatus: { isExpired: boolean; message?: string } | null = null;
 let lastEmailSentTime = 0;
-
-const cleanEnvVar = (val: string | undefined) => {
-  if (!val) return "";
-  return val.trim().replace(/^"|"$/g, "").replace(/^'|'$/g, "");
-};
 
 async function sendTokenExpiredEmailAlert(errorMessage: string) {
   try {
@@ -499,6 +1113,11 @@ async function sendTokenExpiredEmailAlert(errorMessage: string) {
 }
 
 export async function checkGoogleTokenStatus(): Promise<{ isExpired: boolean; message?: string }> {
+  // Zero-expiry Service Account or Webhook auth never expires
+  if (serviceAccountSheets || cleanEnvVar(process.env.GOOGLE_SHEETS_WEBHOOK_URL)) {
+    return { isExpired: false };
+  }
+
   const now = Date.now();
   if (cachedTokenStatus && (now - lastTokenCheckTime < 30000)) {
     return cachedTokenStatus;

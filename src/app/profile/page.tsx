@@ -13,22 +13,25 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { getProfile, updateProfile, changePassword, type UserProfile } from "@/services/auth";
+import { PASSWORD_HINT, passwordSchema as newPasswordSchema } from "@/lib/password";
 
 const profileSchema = z.object({
   name: z.string().min(1, "Name is required").trim(),
 });
 
-const passwordSchema = z.object({
-  currentPassword: z.string().min(1, "Current password is required"),
-  newPassword: z.string().min(8, "New password must be at least 8 characters"),
-  confirmPassword: z.string().min(8, "Confirm password must be at least 8 characters"),
-}).refine((data) => data.newPassword === data.confirmPassword, {
-  message: "Passwords do not match",
-  path: ["confirmPassword"],
-});
+const changePasswordFormSchema = z
+  .object({
+    currentPassword: z.string().min(1, "Current password is required"),
+    newPassword: newPasswordSchema,
+    confirmPassword: z.string().min(1, "Confirm password is required"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Passwords do not match",
+    path: ["confirmPassword"],
+  });
 
 type ProfileFormValues = z.infer<typeof profileSchema>;
-type PasswordFormValues = z.infer<typeof passwordSchema>;
+type PasswordFormValues = z.infer<typeof changePasswordFormSchema>;
 
 export default function ProfilePage() {
   const router = useRouter();
@@ -51,7 +54,7 @@ export default function ProfilePage() {
   });
 
   const passwordForm = useForm<PasswordFormValues>({
-    resolver: zodResolver(passwordSchema),
+    resolver: zodResolver(changePasswordFormSchema),
     defaultValues: { currentPassword: "", newPassword: "", confirmPassword: "" },
   });
 
@@ -131,9 +134,9 @@ export default function ProfilePage() {
   if (!user) return null;
 
   return (
-    <div className="p-6 relative z-10 min-h-[calc(100vh-4rem)]">
+    <div className="p-4 sm:p-6 relative z-10 min-h-[calc(100vh-4rem)]">
       {/* Header */}
-      <header className="max-w-4xl mx-auto flex items-center justify-between pb-6 border-b border-border/50 mb-8">
+      <header className="max-w-4xl mx-auto flex items-center justify-between pb-4 sm:pb-6 border-b border-border/50 mb-6 sm:mb-8">
         <div className="flex items-center gap-3">
           {user.role === "ADMIN" && (
             <Link href="/admin/dashboard">
@@ -152,7 +155,7 @@ export default function ProfilePage() {
       </header>
 
       {/* Forms Content Grid */}
-      <main className="max-w-4xl mx-auto grid md:grid-cols-2 gap-8 items-start">
+      <main className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8 items-start">
         {/* Form 1: Profile Info */}
         <Card className="border border-border/60 bg-card/40 backdrop-blur-md">
           <CardHeader>
@@ -266,10 +269,12 @@ export default function ProfilePage() {
                 <Input
                   id="newPassword"
                   type="password"
+                  autoComplete="new-password"
                   error={!!passwordForm.formState.errors.newPassword}
                   disabled={passwordLoading}
                   {...passwordForm.register("newPassword")}
                 />
+                <p className="text-[10px] text-muted-foreground">{PASSWORD_HINT}</p>
                 {passwordForm.formState.errors.newPassword && (
                   <p className="text-xs font-semibold text-destructive">
                     {passwordForm.formState.errors.newPassword.message}
